@@ -508,6 +508,17 @@ class Updates(unittest.TestCase):
         u.verify(self.root, self.new)
         self.assertRegex(ident.read_text(), "^[0-9a-f]{32}$")
 
+    def test_install_id_counts_for_its_first_64_bytes_only(self):
+        ident = self.state / "install-id"
+        ident.write_bytes(b"a" * 64 + b"x" * 100)
+        token = self.token("update")
+        ident.write_bytes(b"a" * 64 + b"y" * 5000)  # beyond the bound: the same ID
+        self.assertEqual(self.token("update"), token)
+        ident.write_bytes(b"a" * 63 + b"b" + b"x" * 100)  # inside the bound: another ID
+        self.assertNotEqual(self.token("update"), token)
+        ident.write_bytes(b"a" * 16)  # a short ID is not a prefix of a longer one
+        self.assertNotEqual(self.token("update"), token)
+
     def test_update_token_does_not_confirm_rollback(self):
         update_hash = self.token("update").split("@")[1]
         time.sleep(0.05)
