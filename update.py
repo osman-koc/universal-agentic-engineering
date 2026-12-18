@@ -66,7 +66,7 @@ def simple(text):
         key, sep, value = line.partition(": ")
         quoted = len(value) > 1 and value[0] in "\"'" and value[-1] == value[0]
         if (not sep or not KEY.fullmatch(key) or key in found or not value.strip() or value != value.strip()
-                or not line.isprintable() or (value[0] in "&*!|>{?%@`[" or value[0] in "\"'") and not quoted
+                or not line.isprintable() or "---" in line or (value[0] in "&*!|>{?%@`[" or value[0] in "\"'") and not quoted
                 or quoted and key == "tools"):
             return None
         found[key] = value

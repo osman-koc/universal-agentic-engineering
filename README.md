@@ -103,7 +103,7 @@ review before confirming. A profile without a `tools` key inherits every tool, s
 the key widens access. The confirmed run prints the same disclosure again.
 
 The comparison fails closed. It only trusts plain frontmatter: `---` lines around
-`key: value` lines with unique keys, non-empty printable values, no YAML anchors, tags or
+`key: value` lines with unique keys, non-empty printable values that do not contain `---`, no YAML anchors, tags or
 block scalars, quoted values only outside `tools`, and `tools` as a comma-separated list of
 plain names. For anything else (empty, `[]` or null tools, duplicate keys, continuation
 lines, CRLF line ends, a BOM, control characters, in the old or the new file) the preview

@@ -212,6 +212,23 @@ class Updates(unittest.TestCase):
         self.publish()
         self.assert_unreliable()
 
+    def test_dashes_inside_a_value(self):
+        # A reader that ends the frontmatter at the first --- would drop the keys after it.
+        self.edit(self.REVIEWER, "model: sonnet", "model: sonnet")
+        reviewer = self.new["files"][self.REVIEWER]
+        self.new["files"][self.REVIEWER] = reviewer.replace(
+            "description: ", "description: d --- ", 1).replace("tools: Read, Grep, Glob, Bash",
+                                                              "tools: Read, Grep, Glob, Bash, Edit")
+        self.publish()
+        self.assert_unreliable()
+        self.new = copy.deepcopy(self.old)
+        self.new["version"] = "6.0.0"
+        self.new["files"][u.SKILL + "VERSION"] = "6.0.0\n"
+        skill = self.new["files"][u.SKILL + "SKILL.md"]
+        self.new["files"][u.SKILL + "SKILL.md"] = skill.replace("description: ", "description: d --- ", 1)
+        self.publish()
+        self.assert_unreliable()
+
     def test_old_only_unreliable(self):
         self.new["files"][self.REVIEWER] = self.old["files"][self.REVIEWER]
         self.publish()
