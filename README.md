@@ -82,12 +82,12 @@ different installed baseline, the other command, a plain version, or a token fro
 install or rollback (each rewrites `current.json`) stops with "Not the previewed change.
 Preview again." and changes nothing. No approval is stored. Local changes to installed files
 block both the preview and the confirmed run. The updater checks the GitHub asset SHA-256,
-fixed file list, checkpoint format and local files before replacement. Integrity comes
+fixed file list, bundle format and local files before replacement. Integrity comes
 from the digest GitHub reports for the release asset, not from an independent signature.
 It trusts the repository and GitHub API. There is no signing key. Bundle state
 and one previous version live in `~/.claude/ua-state/`. Rollback covers managed
-files only and swaps the two versions. Format 1 checkpoints stay in place.
-Other formats require manual migration. File replacement is atomic per file,
+files only and swaps the two versions. The bundle `checkpoint` key (format 1) stays in place and project checkpoints are not rewritten.
+Other bundle formats require manual migration. File replacement is atomic per file,
 not across the bundle. After a hard interruption preserve ua-state and inspect
 the files before clearing a stale writer.lock. Reopen Claude Code after changes.
 

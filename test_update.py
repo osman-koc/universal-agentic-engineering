@@ -315,6 +315,14 @@ class Updates(unittest.TestCase):
         u.verify(self.root, self.old)
         return self.printed
 
+    def test_plain_version_after_replaced_asset_installs_nothing(self):
+        self.call("update")
+        self.new["files"][u.SKILL + "rules.md"] += "replaced\n"
+        self.publish()
+        with self.assertRaisesRegex(ValueError, "Not the previewed change"):
+            self.call("update", "6.0.0")
+        u.verify(self.root, self.old)
+
     def test_plain_version_is_not_a_confirmation(self):
         self.assertIn("--confirm 6.0.0@", self.call("update"))
         shown = self.refused("update", "6.0.0")
@@ -373,6 +381,21 @@ class Updates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Local change"):
             self.call("update")  # the preview also blocks
         self.assertEqual(path.read_text(), "custom")
+
+    def test_rollback_warns_when_target_has_no_format(self):
+        # The realistic case: the shipped bundle rolls back to alpha.6, which has no FORMAT constant.
+        engine = u.SKILL + "engineering.py"
+        self.assertEqual(u.format_of(self.old), 2)
+        previous = copy.deepcopy(self.old)
+        previous["version"] = "6.0.0-alpha.6"
+        previous["files"][u.SKILL + "VERSION"] = "6.0.0-alpha.6\n"
+        previous["files"][engine] = previous["files"][engine].replace("FORMAT = 2\n", "")
+        self.assertEqual(u.format_of(previous), 0)
+        u.save(self.state / "previous.json", previous)
+        preview = self.call("rollback")
+        self.assertIn("stay locked in the older version", preview)
+        self.call("rollback", self.token("rollback"))
+        u.verify(self.root, previous)
 
     def test_rollback_warns_when_checkpoint_format_drops(self):
         engine = u.SKILL + "engineering.py"

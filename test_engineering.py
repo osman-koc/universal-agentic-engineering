@@ -502,18 +502,19 @@ class Workflow(unittest.TestCase):
         for stage in ["active", "review"]:
             with self.subTest(stage=stage):
                 self.stage(stage)
-                data = json.loads(self.path.read_text())
-                self.assertEqual((data["format"], data["task"]["gates"]), (2, ["unit", "integration"]))
-                self.assertTrue(data["stage"].startswith("locked: finish with /ua"))
+                if stage == "review":  # the reported case: only the unit gate has run
+                    self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
                 before = self.path.read_bytes()
                 for name in self.OLD:
                     for args in self.mutations(name):
                         result = self.old_cli(name, *args)
                         self.assertNotEqual(result.returncode, 0, (name, args))
                         self.assertEqual(self.path.read_bytes(), before, (name, args))
+                data = json.loads(self.path.read_text())
+                self.assertEqual((data["format"], data["task"]["gates"]), (2, ["unit", "integration"]))
+                self.assertTrue(data["stage"].startswith("locked: finish with /ua"))
                 if stage == "review":
                     # The new CLI continues. Only the unit gate has run, so acceptance must still refuse.
-                    self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
                     self.cli("accept", ok=False)
                     self.cli("check", "--label", "integration", sys.executable, "-c", "pass")
                     self.cli("accept")
