@@ -731,6 +731,25 @@ class Workflow(unittest.TestCase):
                         self.assertNotIn("Traceback", result.stderr)
                         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_active_task_fields_and_ticket_names_are_validated(self):
+        self.stage("active")
+        task = json.loads(self.path.read_text())["task"]
+        for key, value in [("checks", [{"suite": 1}]), ("checks", "x"), ("sha", 5), ("reviews", []),
+                           ("ticket", "a/b"), ("ticket", "../x"), ("ticket", "T 1")]:
+            for wrapped in (True, False):
+                with self.subTest(key=key, value=value, wrapped=wrapped):
+                    bad = dict(task, **{key: value})
+                    data = dict(format=2, ticket=bad["ticket"], stage=engineering.LOCKED, task=bad) if wrapped else bad
+                    self.path.write_text(json.dumps(data))
+                    before = self.path.read_bytes()
+                    for args in [["status"], ["abandon", "x"]]:
+                        result = self.run_new(*args)
+                        self.assertNotEqual(result.returncode, 0, args)
+                        self.assertIn("damaged", result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(list((self.root / ".git/uaef").glob("abandoned-*")))
+
     def test_real_older_checkpoints_load_at_every_stage(self):
         for name, gates in [("alpha4", []), ("alpha6", ["unit"])]:
             with self.subTest(name=name):
@@ -822,6 +841,20 @@ class PersonalSkill(unittest.TestCase):
         self.assertFalse((self.config / "ua-state/install-id").exists())
         self.assertFalse((self.skill / "SKILL.md").exists())
         self.assertEqual((self.config / "CLAUDE.md").read_text(), "owner")
+
+    def test_uninstall_with_unusable_install_id_stops_clearly(self):
+        self.installer()
+        ident = self.config / "ua-state/install-id"
+        ident.unlink()
+        ident.mkdir()
+        result = subprocess.run([sys.executable, BASE / "install.py", "--uninstall"],
+                                env=dict(os.environ, CLAUDE_CONFIG_DIR=str(self.config)),
+                                cwd=self.root, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("install-id", result.stderr)
+        self.assertIn("Remove that file", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertTrue((self.skill / "SKILL.md").exists())
 
     def test_conflict_before_writes(self):
         self.skill.mkdir(parents=True)

@@ -12,6 +12,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 FORMAT = 2
+TICKET = re.compile(r"[A-Za-z0-9._-]+")
 LOCKED = "locked: finish with /ua 6.0.0-alpha.7 or newer, or abandon"
 
 
@@ -162,6 +163,7 @@ def well_formed(task):
     text = lambda value: isinstance(value, str) and value
     strings = lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value)
     ok = (isinstance(task, dict) and all(text(task.get(key)) for key in ("ticket", "branch", "base"))
+          and TICKET.fullmatch(task["ticket"]) is not None
           and task.get("stage") in ("active", "review", "done") and strings(task.get("roles"))
           and isinstance(task.get("attempts", []), list))
     if ok and "gates" in task:
@@ -170,9 +172,12 @@ def well_formed(task):
             check_gates(task["gates"])
         except ValueError:
             ok = False
-    if ok and task["stage"] != "active":
-        checks, reviews = task.get("checks"), task.get("reviews")
-        ok = (isinstance(task.get("sha"), str) and isinstance(checks, list) and isinstance(reviews, dict)
+    # Released versions write these only from submit on, but when present they must be sound.
+    for key in ("sha", "checks", "reviews"):
+        ok = ok and (key in task or task["stage"] == "active")
+    if ok:
+        checks, reviews = task.get("checks", []), task.get("reviews", {})
+        ok = (isinstance(task.get("sha", ""), str) and isinstance(checks, list) and isinstance(reviews, dict)
               and all(isinstance(c, dict) and isinstance(c.get("suite"), str) and "exit" in c
                       and (c["exit"] is None or type(c["exit"]) is int)
                       and isinstance(c.get("started", True), bool) for c in checks)
@@ -286,7 +291,7 @@ def main():
         if action == "start":
             require(not task or task["stage"] == "done",
                     "Task already active. Finish it or use abandon")
-            require(re.fullmatch(r"[A-Za-z0-9._-]+", args.ticket) and args.criteria.strip(),
+            require(TICKET.fullmatch(args.ticket) and args.criteria.strip(),
                     "Provide a ticket ID and acceptance criteria")
             require(subprocess.run(["git", "check-ref-format", f"refs/heads/uaef/{args.ticket}-1"],
                                    capture_output=True).returncode == 0,

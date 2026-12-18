@@ -449,20 +449,38 @@ class Updates(unittest.TestCase):
 
     def test_unusable_install_id_stops_before_any_change(self):
         ident = self.state / "install-id"
-        good, token = ident.read_bytes(), self.token("update")
-        ident.write_bytes(b"\xff\xfe\x00\x80")
-        for confirm in (None, token, "6.0.0@" + "0" * 32):
-            with self.subTest(confirm=confirm), self.assertRaises(ValueError):
-                self.call("update", confirm)
-            u.verify(self.root, self.old)
-            self.assertEqual(ident.read_bytes(), b"\xff\xfe\x00\x80")
-        self.assertFalse((self.state / "previous.json").exists())
+        token = self.token("update")
+        ident.write_bytes(b"\xff\xfe\x00\x80")  # binary: just a different ID
+        shown = self.token("update")
+        self.assertNotEqual(shown, token)
+        self.assertEqual(ident.read_bytes(), b"\xff\xfe\x00\x80")  # the preview wrote nothing
+        self.refused("update", token)
+        self.refused("update", "6.0.0@" + "0" * 32)
+        self.call("update", shown)
+        u.verify(self.root, self.new)
+        self.assertRegex(ident.read_text(), "^[0-9a-f]{32}$")
+        self.call("rollback", self.token("rollback"))
         ident.unlink()
         missing = self.token("update")
         ident.write_bytes(b"")  # empty is not the same as missing, and no earlier token fits it
         self.refused("update", token)
         self.refused("update", missing)
         self.assertEqual(ident.read_bytes(), b"")
+
+    def test_unreadable_install_id_gives_a_clear_message(self):
+        ident = self.state / "install-id"
+        token = self.token("update")
+        ident.unlink()
+        ident.mkdir()  # cannot be read as a file nor replaced
+        for confirm in (None, token):
+            with self.subTest(confirm=confirm), self.assertRaisesRegex(ValueError, "install-id.*Remove that file"):
+                self.call("update", confirm)
+            u.verify(self.root, self.old)
+        self.assertFalse((self.state / "previous.json").exists())
+        ident.rmdir()
+        self.refused("update", token)
+        self.call("update", self.token("update"))
+        u.verify(self.root, self.new)
 
     def test_update_token_does_not_confirm_rollback(self):
         update_hash = self.token("update").split("@")[1]

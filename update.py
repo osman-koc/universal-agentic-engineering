@@ -214,7 +214,10 @@ def replace(root, old, new):
         for name in FILES:
             require(not safe(root, name).exists(), f"Conflict: {name}")
     # A fresh install ID first, so a token from before this attempt can never match again.
-    write(state / "install-id", secrets.token_hex(16))
+    try:
+        write(state / "install-id", secrets.token_hex(16))
+    except OSError:
+        raise ValueError(unusable(state / "install-id")) from None
     previous = state / "previous.json"
     prior = previous.read_bytes() if previous.exists() else None
     try:
@@ -233,6 +236,10 @@ def replace(root, old, new):
         else:
             write(previous, prior.decode())
         raise
+
+
+def unusable(path):
+    return f"Cannot use {path}. Nothing was changed. Remove that file and preview again."
 
 
 def token(command, new, old, stamp, ident):
@@ -293,7 +300,10 @@ def run(root, args):
     if command == "rollback" and format_of(package) < format_of(old):
         print("Tasks with declared gates saved by this version stay locked in the older version "
               "until you update again or abandon them. Nothing is lost.")
-    ident = (state / "install-id").read_text() if (state / "install-id").exists() else None
+    try:
+        ident = (state / "install-id").read_bytes().hex() if (state / "install-id").exists() else None
+    except OSError:
+        raise ValueError(unusable(state / "install-id")) from None
     expected = f"{tag}@" + token(command, package, old, (state / "current.json").stat().st_mtime_ns, ident)
     if not args.confirm:
         print("Confirm with exactly: --confirm " + expected)

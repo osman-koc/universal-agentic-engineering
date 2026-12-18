@@ -77,8 +77,8 @@ python3 -I "$UPDATER" update --confirm X.Y.Z@TOKEN
 Close other sessions during changes. The preview prints one line, `--confirm VERSION@TOKEN`.
 TOKEN is the first 32 hex characters of a SHA-256 over the command, the exact target bundle,
 the installed bundle, the modification time of `current.json` and the install ID. The install ID
-is a random value in `ua-state/install-id` that every install, update, rollback and uninstall
-attempt replaces before it touches any other file. A preview never writes it. The confirmed run
+is a random value in `ua-state/install-id`. Every install, update, rollback and uninstall attempt
+replaces it after validation passes and before any other file changes. A preview never writes it. The confirmed run
 recomputes the token from what it just downloaded or read and installs that same object. A replaced
 asset, a different installed baseline, the other command, a plain version, or a token from before an
 install or rollback stops with "Not the previewed change.
@@ -274,9 +274,10 @@ python3 "$CLI" review tester "$(git rev-parse HEAD)" "Replace with verified find
 | Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence stays listed under `attempts` and no longer counts. |
 | Wrong scope or risk, or task dropped | Run `abandon "reason"`, then `start` again. The old record moves to `abandoned-TICKET-TIME.json`. |
 | An older version says "Missing task or wrong branch" | A task with declared gates saved by alpha.7 is locked against older versions on purpose. Update `/ua` again, or `abandon` it (alpha.3 has no abandon command, so update instead; evidence moves to `abandoned-TICKET-TIME.json`). |
-| Any command says the checkpoint is damaged | The file is truncated, empty, has a wrong-shaped field (such as a stage or gate list the CLI does not know) or is not a valid checkpoint. It was left untouched. Inspect it, or move it aside yourself. |
+| Any command says the checkpoint is damaged | The file is truncated, empty, has a wrong-shaped field (any field the commands read, such as an unknown stage or a bad gate list) or is not a valid checkpoint. It was left untouched. Inspect it, or move it aside yourself. |
 | `Abandon was interrupted. Run abandon again.` | A crash hit during `abandon`. Run `abandon "reason"` again. The first reason is kept. |
 | `status` shows `policy: legacy` | The task predates gates. Only recorded checks count. Ask the owner for labels and run `adopt --gate LABEL`, or finish it as is. |
+| The updater says it cannot use `ua-state/install-id` | The file is a directory or unreadable. Nothing was changed. Remove it and preview again. |
 | Writer lock remains after a crash | The message names the process ID. Verify it is gone before removing the lock. |
 
 Run commands with `python3 "$CLI"` from the project root. The latest checkpoint and writer lock live under `$(git rev-parse --absolute-git-dir)/uaef/`. Starting the next task replaces the previous checkpoint. Keep long-term history in your issue tracker.
@@ -287,7 +288,7 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 - **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review summary. Keep secrets out of criteria, commands and evidence.
 - **Gates are declared by the operator.** The CLI enforces that declared gates passed on the current commit. It cannot know that the declared gates are sufficient.
 - **The lock only covers tasks saved by alpha.7.** The lock stops alpha.3 to alpha.6 from acting on a gated task, and they leave it untouched. Tasks saved by alpha.5 or alpha.6 and not yet touched by alpha.7 are still flat and are not protected against alpha.3 or alpha.4.
-- **Confirmation binds to bytes, not to a publisher.** Authenticity needs attestations (Roadmap). An update from alpha.6 itself still confirms by version only, because the old updater runs. Token freshness comes from the install ID. Only an older updater, which does not replace it, still relies on the modification time of `current.json` alone.
+- **Confirmation binds to bytes, not to a publisher.** Authenticity needs attestations (Roadmap). An update from alpha.6 itself still confirms by version only, because the old updater runs. Token freshness comes from the install ID. Only an older updater, which does not replace it, still relies on the modification time of `current.json` alone. After the update from alpha.7 the ID exists only from the first change made by alpha.8, and until then the modification time guards.
 - **Read-only roles are not enforced.** Reviewer and security have Bash. Their read-only role is an instruction plus missing edit tools.
 - **Worktrees are not a sandbox.** Claude Code keeps file tools inside an agent's worktree, but a shell command can still write elsewhere. Use native Claude Code sandboxing or your own PreToolUse hook when agents must be confined. Setup leaves hooks untouched. This is not verified by the CLI tests.
 - **Command-rewriting hooks.** In auto mode, a hook that rewrites a shell command can leave the call without a permission verdict. The agent profiles treat that as a refusal, stop and report it. Try your hook setup in a disposable repository first.
