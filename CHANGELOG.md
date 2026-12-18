@@ -1,3 +1,6 @@
+## 6.0.0-alpha.6
+- `/ua TASK` is the main form. `start` is optional. Command words count only when they are the whole request, so a task may begin with one.
+
 ## 6.0.0-alpha.5
 - Breaking: start now needs at least one `--gate LABEL`. Declare every required check up front. Checkpoint format 1 stays, and older checkpoints without gates keep working under the old rule.
 - A check whose program cannot start stays recorded as not run and blocks accept. It no longer disappears. A later check with the same label replaces only such unstarted entries, so a mistyped command needs no rework. A failed or interrupted check still needs rework.

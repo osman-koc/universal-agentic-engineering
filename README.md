@@ -4,7 +4,7 @@
 
 UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.5** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.6** · Python 3.10+ · Git · Standard library only
 
 [Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations) · [Roadmap](#roadmap)
 
@@ -24,10 +24,13 @@ On Windows use `python -I install.py`. Open Claude Code in a project and look fo
 
 ```text
 /ua
-/ua start Fix the typo in the quickstart and verify the heading
+/ua Fix the typo in the quickstart and verify the heading
 /ua status
 /ua resume
 ```
+
+Write the task right after `/ua`. Words such as `status` or `update` are commands only when
+they stand alone, so `/ua update the login page` is a task. `/ua start TASK` still works.
 
 The skill is invoked explicitly. It bundles the CLI and shared rules under
 `~/.claude/skills/ua/` and installs four agent profiles in `~/.claude/agents/`.
