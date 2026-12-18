@@ -351,6 +351,17 @@ class Updates(unittest.TestCase):
         (self.root / u.SKILL / "CHANGELOG.md").write_bytes(self.old["files"][u.SKILL + "CHANGELOG.md"].encode())
         self.refused("update", token)
 
+    def test_changed_baseline_with_same_install_time_does_not_match(self):
+        token = self.token("update")
+        current = self.state / "current.json"
+        stamp = current.stat().st_mtime_ns
+        self.old["files"][u.SKILL + "CHANGELOG.md"] += "x"
+        u.save(current, self.old)
+        (self.root / u.SKILL / "CHANGELOG.md").write_bytes(self.old["files"][u.SKILL + "CHANGELOG.md"].encode())
+        os.utime(current, ns=(stamp, stamp))  # only the baseline bytes differ, not the install time
+        self.assertEqual(current.stat().st_mtime_ns, stamp)
+        self.refused("update", token)
+
     def test_token_is_not_reusable(self):
         first = self.token("update")
         time.sleep(0.05)
