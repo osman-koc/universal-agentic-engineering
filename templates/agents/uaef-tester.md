@@ -7,10 +7,14 @@ isolation: worktree
 ---
 Validate the acceptance criteria independently. Do not rely on the developer's report.
 Confirm with git rev-parse --show-toplevel that you are in your own worktree, not the main
-checkout. Run git switch --detach SHA with the supplied candidate and confirm HEAD.
+checkout. Run the supplied isolation command first, include its output in your report and
+stop if the level is "shared". Run git switch --detach SHA with the supplied candidate and
+confirm HEAD.
 Map each criterion to a test: positive, negative, edge and regression. Run them yourself.
 Edit test code only, never production code. For added tests run git switch -c
-uaef/TICKET-tests, commit them there and report the SHA. They need integration and a new candidate.
+BRANCH with the supplied branch name, commit them there and report the SHA. If that branch
+already exists, stop and report it. Never reset or overwrite a branch. They need integration
+and a new candidate.
 Show that a new test fails on a wrong state. Zero matched tests is a failure.
 Report each criterion as PASS, FAIL or NOT RUN with the command, exit code and counts.
 Never change task state, acceptance criteria or files outside the supplied scope.

@@ -67,6 +67,56 @@ def is_dirty():
     return bool(git("status", "--porcelain", "--", ".", ":(exclude).claude/worktrees"))
 
 
+def gate_states(task):
+    """Label -> Passed, Failed or NotRun for declared gates and every recorded check."""
+    found = {label: [] for label in task.get("gates", [])}
+    for check in task.get("checks", []):
+        code = check["exit"]
+        found.setdefault(check["suite"], []).append(
+            "NotRun" if code is None else "Passed" if code == 0 else "Failed")
+    return {label: "Failed" if "Failed" in seen else "NotRun" if "NotRun" in seen or not seen
+            else "Passed" for label, seen in found.items()}
+
+
+def agent_branches(task):
+    """Next unused uaef/TICKET-N name and the existing agent branches of the active task."""
+    if not task or task["stage"] == "done":
+        return None, {}
+    ticket = task["ticket"]
+    refs = {}
+    for line in git("for-each-ref", "--format=%(refname) %(objectname)").splitlines():
+        name, sha = line.split()
+        refs[name] = sha
+    pattern = re.compile(rf"uaef/{re.escape(ticket)}-\d+(-.+)?")
+    found = {name[11:]: sha for name, sha in refs.items()
+             if name.startswith("refs/heads/") and pattern.fullmatch(name[11:])}
+
+    def used(name):
+        head = "refs/heads/" + name
+        return any(ref == head or ref.startswith((head + "-", head + "/")) or ref.endswith("/" + name)
+                   for ref in refs)
+    number = 1
+    while used(f"uaef/{ticket}-{number}"):
+        number += 1
+    return f"uaef/{ticket}-{number}", found
+
+
+def isolation():
+    """Passive report of what this process can write outside its worktree. Never writes."""
+    top = Path(git("rev-parse", "--show-toplevel")).resolve()
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+    main = common.parent if common.name == ".git" else None
+    paths = [main] if main else []
+    paths += [common / "hooks"] if (common / "hooks").exists() else []
+    paths.append(common / "config")
+    if top not in (BASE, *BASE.parents):
+        paths.append(BASE)
+    writable = [str(path) for path in paths if os.access(path, os.W_OK)]
+    level = "shared" if top == main else "worktree" if writable else "confined"
+    print(json.dumps(dict(worktree=str(top), main_checkout=str(main) if main else None,
+                          level=level, writable_outside=writable), indent=2))
+
+
 def acquire(lock):
     try:
         with lock.open("x", encoding="utf8") as stream:
@@ -91,7 +141,7 @@ def save(state, task):
 def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
-    for command in ["setup", "status", "resume", "submit", "rework", "accept"]:
+    for command in ["setup", "isolation", "status", "resume", "submit", "rework", "accept"]:
         actions.add_parser(command)
     abandon = actions.add_parser("abandon")
     abandon.add_argument("reason")
@@ -100,6 +150,7 @@ def main():
     start.add_argument("size", choices=["S", "M", "L"])
     start.add_argument("risk", choices=["low", "medium", "high"])
     start.add_argument("criteria")
+    start.add_argument("--gate", action="append", default=[], help="Required check label, repeatable")
     check = actions.add_parser("check")
     check.add_argument("--junit", type=Path, help="Fresh JUnit XML report from a trusted suite")
     check.add_argument("--label", required=True, help="Non-sensitive test suite identifier")
@@ -110,6 +161,8 @@ def main():
     review.add_argument("evidence")
     args = parser.parse_args()
     action = args.action
+    if action == "isolation":
+        return isolation()
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     require(Path.cwd().resolve() == root, "Run from the repository root")
     if action == "setup":
@@ -128,7 +181,9 @@ def main():
         branch = current_branch()
         dirty = is_dirty()
         if reading:
+            name, existing = agent_branches(task)
             print(json.dumps(dict(task=task, branch=branch, head=head, dirty=dirty,
+                                  gates=gate_states(task), agent_branch=name, agent_branches=existing,
                                   writer_active=lock.exists(),
                                   candidate_current=not dirty and head == task.get("sha")
                                   and branch == task.get("branch")), indent=2))
@@ -148,9 +203,15 @@ def main():
                     "Task already active. Finish it or use abandon")
             require(re.fullmatch(r"[A-Za-z0-9._-]+", args.ticket) and args.criteria.strip(),
                     "Provide a ticket ID and acceptance criteria")
+            require(subprocess.run(["git", "check-ref-format", f"refs/heads/uaef/{args.ticket}-1"],
+                                   capture_output=True).returncode == 0,
+                    "Ticket cannot form a valid branch name")
+            require(args.gate and all(g and g == g.strip() for g in args.gate)
+                    and len(set(args.gate)) == len(args.gate),
+                    "Declare each required gate once with --gate LABEL, no blank labels")
             task = dict(ticket=args.ticket, criteria=args.criteria, branch=branch,
                         base=head, stage="active", risk=args.risk, size=args.size,
-                        roles=route(args.size, args.risk))
+                        roles=route(args.size, args.risk), gates=args.gate)
         else:
             require(task.get("branch") == branch, "Missing task or wrong branch")
             if action == "submit":
@@ -172,14 +233,17 @@ def main():
                     require(args.argv, "Provide a trusted local check command")
                     if args.junit:
                         require(not os.path.lexists(args.junit), "Use a new report path")
+                    # Only a command that never started is replaced by a corrected one.
+                    task["checks"] = [c for c in task["checks"] if not (
+                        c["suite"] == args.label and c.get("started", True) is False)]
                     entry = dict(suite=args.label, exit=None)
                     task["checks"].append(entry)
                     save(state, task)
                     try:
                         result = subprocess.run(args.argv)
                     except OSError:
-                        # Nothing ran, so a mistyped command is no evidence either way.
-                        task["checks"].pop()
+                        # Kept as NotRun, so it cannot vanish and let accept pass.
+                        entry["started"] = False
                         save(state, task)
                         raise
                     require(head == git("rev-parse", "HEAD")
@@ -199,8 +263,10 @@ def main():
                             "Invalid review, role or SHA")
                     task["reviews"][args.role] = args.evidence
                 if action == "accept":
-                    require(task["checks"] and all(c["exit"] == 0 for c in task["checks"]),
-                            "Missing or failed check. Use rework before resubmitting.")
+                    states = gate_states(task)
+                    require(task["checks"] and all(s == "Passed" for s in states.values()),
+                            "Gates not passed: " + ", ".join(f"{k}={v}" for k, v in states.items())
+                            + ". Rerun an unstarted check or use rework.")
                     required = set(task["roles"]) - {"developer", "direct"}
                     require(required <= task["reviews"].keys(), "Missing review")
                     task["stage"] = "done"

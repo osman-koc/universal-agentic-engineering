@@ -46,6 +46,60 @@ def validate(bundle):
     return tag
 
 
+def front(text):
+    """Frontmatter as key -> its lines (continuations included), without description."""
+    lines = text.split("\n")
+    blocks, key = {}, None
+    if lines[0] == "---" and "---" in lines[1:]:
+        for line in lines[1:lines.index("---", 1)]:
+            if line[:1] not in (" ", "\t", "-") and ":" in line:
+                key = line.split(":")[0].strip()
+                blocks[key] = []
+            if key:
+                blocks[key].append(line)
+    blocks.pop("description", None)
+    return blocks
+
+
+def tools(lines):
+    text = "\n".join(lines).split(":", 1)[1]
+    return {re.sub(r"^[\s-]+", "", t).strip(" []'\"") for t in re.split(r"[,\n]", text)} - {""}
+
+
+def disclose(old, new):
+    """Print frontmatter and file changes between two bundles, permissions first."""
+    risky = False
+    print("Frontmatter changes (description ignored):")
+    for name in FILES:
+        if not (name in ROLES or name == SKILL + "SKILL.md"):
+            continue
+        before, after = front(old["files"][name]), front(new["files"][name])
+        out = []
+        for key in before.keys() | after.keys():
+            if before.get(key) == after.get(key):
+                continue
+            if key == "tools" and key in before and key in after:
+                added, removed = tools(after[key]) - tools(before[key]), tools(before[key]) - tools(after[key])
+                out.append(f"  tools added: {', '.join(sorted(added)) or 'none'}; "
+                           f"removed: {', '.join(sorted(removed)) or 'none'}")
+                risky = risky or bool(added)
+                continue
+            if key == "tools":
+                out.append("  tools key " + ("removed: the profile inherits every tool"
+                                             if key in before else "added: the profile is restricted"))
+                risky = risky or key in before
+                continue
+            out += ["  - " + line for line in before.get(key, []) if line not in after.get(key, [])]
+            out += ["  + " + line for line in after.get(key, []) if line not in before.get(key, [])]
+            risky = True
+        print("\n".join([name + (":" if out else ": unchanged")] + out))
+    changed = [n for n in FILES if old["files"][n] != new["files"][n]]
+    print("Changed files:", ", ".join(changed) or "none")
+    print("A profile without a tools key inherits every tool.")
+    if risky:
+        print("PERMISSIONS CHANGE: review the frontmatter changes above before confirming.")
+
+
 def read(path):
     return json.loads(path.read_bytes())
 
@@ -194,12 +248,13 @@ def run(root, args):
     if command in ("check-update", "daily"):
         print("Use /ua update to preview")
         return
+    if command == "update":
+        package = download(tag, digest)
+    disclose(old, package)
     if not args.confirm:
         print("Preview only. Replaces personal skill and four agents. Project files stay unchanged.")
         return
     require(args.confirm == tag, "Version changed. Preview again.")
-    if command == "update":
-        package = download(tag, digest)
     replace(root, old, package)
     print("Installed", tag)
 

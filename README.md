@@ -4,9 +4,9 @@
 
 UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.4** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.5** · Python 3.10+ · Git · Standard library only
 
-[Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations)
+[Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations) · [Roadmap](#roadmap)
 
 ## Install /ua
 
@@ -72,8 +72,9 @@ python3 -I "$UPDATER" update --confirm X.Y.Z
 ```
 
 Close other sessions during changes. The updater checks the GitHub asset SHA-256,
-fixed file list, checkpoint format and local files before replacement. It trusts
-the repository and GitHub API. There is no independent signing key. Bundle state
+fixed file list, checkpoint format and local files before replacement. Integrity comes
+from the digest GitHub reports for the release asset, not from an independent signature.
+It trusts the repository and GitHub API. There is no signing key. Bundle state
 and one previous version live in `~/.claude/ua-state/`. Rollback covers managed
 files only and swaps the two versions. Format 1 checkpoints stay in place.
 Other formats require manual migration. File replacement is atomic per file,
@@ -89,6 +90,17 @@ Update VERSION and CHANGELOG.md. On master the Tests workflow publishes ua.json
 through GitHub Releases after the test matrix succeeds. Prereleases use
 `X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N`. Existing releases are skipped.
 A maintainer can also run the workflow manually on master.
+
+### Permission changes in updates
+
+`update` and `rollback` previews download the target bundle, check its GitHub digest and
+print what changes before the "Preview only" line. For each agent profile and the skill
+they list frontmatter changes except `description`: added and removed tools for the `tools`
+key, and removed and added lines for any other key (model, isolation, hooks, permissionMode,
+mcpServers, allowed-tools, including multi-line values), then the other changed files.
+When tools are added or other frontmatter changes, a `PERMISSIONS CHANGE` line asks you to
+review before confirming. A profile without a `tools` key inherits every tool, so removing
+the key widens access. The confirmed run prints the same disclosure again.
 
 ## How it works
 
@@ -115,7 +127,7 @@ echo 'Quikstart' > guide.txt
 git add guide.txt
 git commit -qm "Add guide"
 
-python3 "$CLI" start DOC-1 S low "Correct the heading to Quickstart"
+python3 "$CLI" start DOC-1 S low "Correct the heading to Quickstart" --gate heading
 echo 'Quickstart' > guide.txt
 git commit -qam "Fix guide heading"
 python3 "$CLI" submit
@@ -168,6 +180,14 @@ The main session plans, integrates and accepts. Each agent works in its own Git 
 | Tester | Sonnet | Runs the candidate, writes test code only |
 | Reviewer, Security | Sonnet | Inspects and scans, has no edit tools |
 
+The reviewer and security roles are read-only by instruction plus missing edit tools. They have Bash, so this is not enforcement.
+
+### Branches and isolation
+
+`status` and `resume` print `agent_branch`, the next unused `uaef/TICKET-N` for the active task (existing branches, `-tests` or suffixed variants and refs of that exact name count as used), and `agent_branches`, the existing `uaef/TICKET-N` branches with their SHA. The main session passes that name to the agent. Agents stop when it exists, and nothing resets, overwrites or deletes a branch. For rework the previous candidate SHA is the base.
+
+`python3 "$CLI" isolation` is a read-only command an agent runs inside its own worktree. It prints JSON with `worktree`, `main_checkout`, `level` and `writable_outside`. It never writes: it asks the operating system with `os.access` whether the main checkout, the common Git `hooks` directory and `config`, and the directory holding this script are writable for the current process. `shared` means the process is in the main checkout. `confined` means none of those paths is writable. Otherwise `worktree`, which is also the answer when it cannot tell (for example a repository without a standard `.git` directory). It is a passive check of OS-level permission as seen by the process. `confined` says nothing about reads, the network or the rest of the filesystem. The main session treats `worktree` as unenforced isolation and runs one writer at a time.
+
 Claude Code starts agent worktrees from the remote default branch unless `worktree.baseRef` is `head`. The profiles therefore switch to the supplied commit first. Ignored files such as dependencies and local settings are missing in a new worktree.
 
 ## Review rules
@@ -178,7 +198,7 @@ Claude Code starts agent worktrees from the remote default branch unless `worktr
 | M | Reviewer | Tester | Tester + Security |
 | L | Tester | Tester | Tester + Security |
 
-Every route requires a clean checkout, a new candidate commit and at least one successful check. Treat authorization, payments, sensitive data and destructive migrations as high risk.
+Every route requires a clean checkout, a new candidate commit and a passing check for every gate declared at start with `--gate LABEL` (repeatable, blank and duplicate labels are rejected). Accept also needs every recorded check to pass. A check whose program cannot start stays recorded as `NotRun` and blocks accept. Re-running `check` with the same label replaces only such unstarted entries, so a mistyped command needs no rework. A failed or interrupted check still needs `rework`. There is no command to remove or waive a gate: `abandon` and start again. `status` shows each gate as `Passed`, `Failed` or `NotRun`. Checkpoints from earlier versions have no gates and keep the old rule (at least one check, all passing). Treat authorization, payments, sensitive data and destructive migrations as high risk.
 
 ### Record evidence
 
@@ -202,7 +222,9 @@ python3 "$CLI" review tester "$(git rev-parse HEAD)" "Replace with verified find
 | Situation | Next step |
 | --- | --- |
 | Session interrupted | Run `resume` and compare the checkpoint with the branch, HEAD and working tree. |
-| A check failed | Run `rework`, fix the issue, commit, then `submit` and repeat the checks and reviews. |
+| A check failed or was interrupted | Run `rework`, fix the issue, commit, then `submit` and repeat the checks and reviews. |
+| A check could not start (typo) | Run `check` again with the same label and the correct command. No rework needed. |
+| A branch or stale agent worktree exists | Use the `agent_branch` name from `status`. Inspect `agent_branches` and `git worktree list`. Never delete or reset them without the owner. |
 | Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence stays listed under `attempts` and no longer counts. |
 | Wrong scope or risk, or task dropped | Run `abandon "reason"`, then `start` again. The old record moves to `abandoned-TICKET-TIME.json`. |
 | Writer lock remains after a crash | The message names the process ID. Verify it is gone before removing the lock. |
@@ -213,9 +235,16 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 
 - **One active task per worktree.** Use one integration checkout. The CLI does not schedule agents, merge or deploy.
 - **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review summary. Keep secrets out of criteria, commands and evidence.
+- **Gates are declared by the operator.** The CLI enforces that declared gates passed on the current commit. It cannot know that the declared gates are sufficient.
+- **Read-only roles are not enforced.** Reviewer and security have Bash. Their read-only role is an instruction plus missing edit tools.
 - **Worktrees are not a sandbox.** Claude Code keeps file tools inside an agent's worktree, but a shell command can still write elsewhere. Use OS sandboxing or your own PreToolUse hook when agents must be confined. Setup leaves hooks untouched.
 - **Command-rewriting hooks.** In auto mode, a hook that rewrites a shell command can leave the call without a permission verdict. The agent profiles treat that as a refusal, stop and report it. Try your hook setup in a disposable repository first.
 - **Platform validation.** The CLI test suite covers disposable Git repositories. Live Claude Code behavior requires separate verification.
+
+## Roadmap
+
+- Adaptive parallel orchestration (independent tasks in parallel, a configurable limit, no parallel writers without verified isolation) after this hardening.
+- Release attestations as an independent integrity check beyond the GitHub digest.
 
 ## Development
 

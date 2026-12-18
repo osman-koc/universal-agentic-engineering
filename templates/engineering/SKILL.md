@@ -5,10 +5,18 @@ description: Coordinate a local change using the engineering.py workflow and com
 Use the trusted absolute CLI path supplied by the owner. Run from the target repository
 root. Read AGENTS.md and inspect status before acting. For resume, reconcile the
 checkpoint with Git and stop if ownership or state is ambiguous.
-Run start ID SIZE RISK "criteria" after scope approval. Follow the printed roles.
+Run start ID SIZE RISK "criteria" --gate LABEL after scope approval, declaring every required
+gate (one --gate per label). Follow the printed roles.
 Delegate implementation to uaef-developer, also for small changes. For size S with low
 risk override its model with a small, inexpensive one such as haiku. Give each agent the
-ticket, base or candidate SHA, scope, criteria and gates. Read the resulting diff yourself,
+ticket, base or candidate SHA, scope, criteria and gates. Right before each dispatch read
+agent_branch from status and give it as the branch name (parallel agents get distinct
+suffixes such as -a). For rework pass the previous candidate SHA as the base plus the
+findings. On resume inspect agent_branches and git worktree list before dispatching again.
+Never delete or reset those branches without the owner. Give each writing agent the full
+command line for isolation (run inside its worktree) and act on its level: shared means stop; worktree means one writer at a time and
+tell the owner isolation is not enforced; confined allows parallel writers on disjoint files.
+After agents finish run status and require candidate_current true. Read the resulting diff yourself,
 then integrate the candidate commit into the task branch after authorization.
 Implement directly only when isolated agents are unavailable.
 Use abandon REASON only when the owner drops the task or its scope or risk was wrong.

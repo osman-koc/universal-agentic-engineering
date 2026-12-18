@@ -1,3 +1,11 @@
+## 6.0.0-alpha.5
+- Breaking: start now needs at least one `--gate LABEL`. Declare every required check up front. Checkpoint format 1 stays, and older checkpoints without gates keep working under the old rule.
+- A check whose program cannot start stays recorded as not run and blocks accept. It no longer disappears. A later check with the same label replaces only such unstarted entries, so a mistyped command needs no rework. A failed or interrupted check still needs rework.
+- accept requires every recorded check and every declared gate to pass. status and resume show gates as Passed, Failed or NotRun.
+- status and resume show agent_branch (the next unused uaef/TICKET-N) and agent_branches. start rejects tickets that cannot form a branch name. Agent profiles use the supplied branch, never reset or overwrite one and stop when it exists.
+- New read-only isolation command reports whether a process can write outside its worktree (shared, worktree or confined). It is a passive permission check, not enforcement.
+- Update and rollback previews download and validate the target bundle and list permission-relevant frontmatter changes (tools, model, hooks and others). The same disclosure is printed again on the confirmed run.
+
 ## 6.0.0-alpha.4
 - Developer and tester profiles write and run tests in their own worktree. Reviewer and security inspect with Bash and have no edit tools.
 - Small low-risk changes go to the developer profile on a small model instead of the main session.

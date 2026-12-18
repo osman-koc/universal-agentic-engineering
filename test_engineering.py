@@ -1,12 +1,18 @@
+import contextlib
+import io
 import json
+import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
+import engineering
 from engineering import BASE, route
 
 
@@ -28,15 +34,15 @@ class Workflow(unittest.TestCase):
         self.git("add", "sample")
         self.git("commit", "-qm", text)
 
-    def cli(self, *args, ok=True):
+    def cli(self, *args, ok=True, cwd=None):
         p = subprocess.run([sys.executable, BASE / "engineering.py", *args],
-                           cwd=self.root, text=True, capture_output=True)
+                           cwd=cwd or self.root, text=True, capture_output=True)
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         self.assertNotIn("Traceback", p.stderr)
         return p.stdout
 
-    def candidate(self, risk="low"):
-        self.cli("start", "T1", "S", risk, "sample must change")
+    def candidate(self, risk="low", gate="fixture"):
+        self.cli("start", "T1", "S", risk, "sample must change", "--gate", gate)
         self.commit("updated")
         self.cli("submit")
 
@@ -108,7 +114,7 @@ class Workflow(unittest.TestCase):
 
     def test_duplicate(self):
         self.candidate()
-        self.cli("start", "T2", "M", "low", "other", ok=False)
+        self.cli("start", "T2", "M", "low", "other", "--gate", "fixture", ok=False)
 
     def junit(self, content, ok):
         report = self.root / ".git" / "report.xml"
@@ -117,19 +123,19 @@ class Workflow(unittest.TestCase):
         self.cli("accept", ok=ok)
 
     def test_zero(self):
-        self.candidate()
+        self.candidate(gate="unit")
         self.junit("<testsuite/>", False)
 
     def test_skipped(self):
-        self.candidate()
+        self.candidate(gate="unit")
         self.junit("<testsuite><testcase><skipped/></testcase></testsuite>", False)
 
     def test_count(self):
-        self.candidate()
+        self.candidate(gate="unit")
         self.junit("<testsuite><testcase/></testsuite>", True)
 
     def test_hidden_error(self):
-        self.candidate()
+        self.candidate(gate="unit")
         self.junit("<testsuite><testcase><failure/></testcase></testsuite>", False)
 
     def state(self):
@@ -152,19 +158,167 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.state()["task"], {})
         saved = json.loads(next((self.root / ".git/uaef").glob("abandoned-T1-*.json")).read_text())
         self.assertEqual(saved["abandoned"], "wrong risk")
-        self.cli("start", "T1", "S", "high", "again")
+        self.cli("start", "T1", "S", "high", "again", "--gate", "fixture")
 
     def test_separator_and_unknown_command(self):
         self.candidate()
-        self.cli("check", "--label", "typo", "no-such-command-uaef", ok=False)
-        self.assertEqual(self.state()["task"]["checks"], [])
+        self.cli("check", "--label", "fixture", "no-such-command-uaef", ok=False)
+        entry = self.state()["task"]["checks"][0]
+        self.assertEqual((entry["exit"], entry["started"]), (None, False))
+        self.cli("accept", ok=False)
         self.cli("check", "--label", "fixture", "--", sys.executable, "-c", "pass")
+        self.assertEqual(len(self.state()["task"]["checks"]), 1)
         self.cli("accept")
+
+    def old_checkpoint(self):
+        """A checkpoint written before gates existed."""
+        head = self.git("rev-parse", "HEAD")
+        directory = self.root / ".git" / "uaef"
+        directory.mkdir(exist_ok=True)
+        (directory / "checkpoint.json").write_text(json.dumps(dict(
+            ticket="T1", criteria="sample", branch="main", base=head, stage="active",
+            risk="low", size="S", roles=["developer"])))
+        self.commit("updated")
+        self.cli("submit")
+
+    def test_partial_verification_is_not_accepted(self):
+        self.old_checkpoint()
+        self.cli("check", "--label", "a", sys.executable, "-c", "pass")
+        self.cli("check", "--label", "b", "no-such-command-uaef", ok=False)
+        self.cli("accept", ok=False)
+        self.assertNotEqual(self.state()["task"]["stage"], "done")
+
+    def test_old_checkpoint_keeps_old_rule(self):
+        self.old_checkpoint()
+        self.assertEqual(self.state()["gates"], {})
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "a", sys.executable, "-c", "pass")
+        self.assertEqual(self.state()["gates"], {"a": "Passed"})
+        self.cli("accept")
+
+    def test_gate_partial_and_never_run(self):
+        self.cli("start", "T1", "S", "low", "sample", "--gate", "a", "--gate", "b")
+        self.commit("updated")
+        self.cli("submit")
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "a", sys.executable, "-c", "pass")
+        self.assertEqual(self.state()["gates"], {"a": "Passed", "b": "NotRun"})
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "b", "no-such-command-uaef", ok=False)
+        self.assertEqual(self.state()["gates"], {"a": "Passed", "b": "NotRun"})
+        self.assertIn("b=NotRun", subprocess.run(
+            [sys.executable, BASE / "engineering.py", "accept"], cwd=self.root,
+            text=True, capture_output=True).stderr)
+        self.cli("check", "--label", "b", sys.executable, "-c", "pass")
+        self.assertEqual(len(self.state()["task"]["checks"]), 2)
+        self.cli("accept")
+
+    def test_failed_gate_needs_rework(self):
+        self.candidate()
+        self.check(4)
+        self.check()
+        self.assertEqual(len(self.state()["task"]["checks"]), 2)
+        self.assertEqual(self.state()["gates"], {"fixture": "Failed"})
+        self.cli("accept", ok=False)
+
+    def test_other_labels_must_pass(self):
+        self.candidate()
+        self.check()
+        self.cli("check", "--label", "extra", sys.executable, "-c", "raise SystemExit(3)", ok=False)
+        self.cli("accept", ok=False)
+
+    def test_gate_validation(self):
+        for gates in [[], ["a", "a"], [""], [" "], ["a", " b"]]:
+            args = [x for gate in gates for x in ("--gate", gate)]
+            self.cli("start", "T1", "S", "low", "sample", *args, ok=False)
+        self.assertEqual(self.state()["task"], {})
+        for ticket in ["a..b", ".x", "a b"]:
+            self.cli("start", ticket, "S", "low", "sample", "--gate", "a", ok=False)
+
+    def test_agent_branches(self):
+        status = self.state()
+        self.assertEqual((status["agent_branch"], status["agent_branches"], status["gates"]), (None, {}, {}))
+        self.candidate()
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.state()["agent_branch"], "uaef/T1-1")
+        for name in ["uaef/T1-1-tests", "uaef/T1-extra", "uaef/T10-1", "uaef/T1-2-x"]:
+            self.git("branch", name, head)
+        self.git("update-ref", "refs/remotes/origin/uaef/T1-4", head)
+        status = self.state()
+        self.assertEqual(status["agent_branch"], "uaef/T1-3")
+        self.assertEqual(status["agent_branches"], {"uaef/T1-1-tests": head, "uaef/T1-2-x": head})
+
+    def test_rework_with_existing_agent_branch(self):
+        self.candidate()
+        sha = self.git("rev-parse", "HEAD")
+        self.git("branch", "uaef/T1-1", sha)
+        self.cli("rework")
+        status = self.state()
+        self.assertEqual(status["agent_branch"], "uaef/T1-2")
+        self.assertEqual(status["agent_branches"], {"uaef/T1-1": sha})
+        self.commit("fixed")
+        self.cli("submit")
+        self.assertEqual(self.git("rev-parse", "uaef/T1-1"), sha)
+
+    def test_stale_worktree_keeps_branch(self):
+        self.candidate()
+        self.git("worktree", "add", "-q", ".claude/worktrees/old", "-b", "uaef/T1-1")
+        status = self.state()
+        self.assertEqual(status["agent_branch"], "uaef/T1-2")
+        self.assertIn("uaef/T1-1", status["agent_branches"])
+        self.assertFalse(status["dirty"])
+        self.assertTrue((self.root / ".claude/worktrees/old").is_dir())
+
+    def worktree(self):
+        path = self.root.parent / (self.root.name + "-linked")
+        self.git("worktree", "add", "-q", str(path), "-b", "linked")
+        self.addCleanup(lambda: subprocess.call(
+            ["git", "worktree", "remove", "--force", str(path)], cwd=self.root, stderr=subprocess.DEVNULL))
+        return path
+
+    def test_isolation_levels(self):
+        report = json.loads(self.cli("isolation"))
+        self.assertEqual(report["level"], "shared")
+        self.assertEqual(report["main_checkout"], str(self.root.resolve()))
+        self.assertFalse((self.root / ".git" / "uaef").exists())
+        path = self.worktree()
+        report = json.loads(self.cli("isolation", cwd=path))
+        self.assertEqual((report["level"], report["worktree"]), ("worktree", str(path.resolve())))
+        self.assertIn(str(self.root.resolve()), report["writable_outside"])
+        self.assertFalse((self.root / ".git" / "uaef").exists())
+        self.assertFalse(list((self.root / ".git" / "worktrees").glob("*/uaef")))
+
+    def isolation(self, cwd, writable):
+        before = Path.cwd()
+        os.chdir(cwd)
+        self.addCleanup(os.chdir, before)
+        out = io.StringIO()
+        with patch.object(engineering.os, "access", return_value=writable), contextlib.redirect_stdout(out):
+            engineering.isolation()
+        os.chdir(before)
+        return json.loads(out.getvalue())
+
+    def test_isolation_confined_and_shared(self):
+        path = self.worktree()
+        report = self.isolation(path, False)
+        self.assertEqual((report["level"], report["writable_outside"]), ("confined", []))
+        self.assertEqual(self.isolation(self.root, False)["level"], "shared")
+        self.assertEqual(self.isolation(path, True)["level"], "worktree")
+
+    def test_isolation_without_git_dir_layout(self):
+        outer = self.root.parent / (self.root.name + "-separate")
+        outer.mkdir()
+        self.addCleanup(lambda: shutil.rmtree(outer, ignore_errors=True))
+        subprocess.check_call(["git", "init", "-q", "--separate-git-dir", str(outer / "store"),
+                               str(outer / "work")])
+        report = json.loads(self.cli("isolation", cwd=outer / "work"))
+        self.assertIsNone(report["main_checkout"])
+        self.assertIn(report["level"], ("worktree", "confined"))
 
     def test_detached(self):
         self.git("checkout", "-q", "--detach")
         self.assertIsNone(self.state()["branch"])
-        self.cli("start", "T1", "S", "low", "sample", ok=False)
+        self.cli("start", "T1", "S", "low", "sample", "--gate", "fixture", ok=False)
 
     def test_agent_worktree_is_not_dirty(self):
         self.git("worktree", "add", "-q", ".claude/worktrees/agent-1", "-b", "agent-1")
@@ -183,10 +337,12 @@ class Workflow(unittest.TestCase):
         while not started.exists() and time.time() < deadline:
             time.sleep(0.05)
         self.assertTrue(self.state()["writer_active"])
+        self.assertEqual(self.state()["gates"]["slow"], "NotRun")
         self.cli("rework", ok=False)
         process.send_signal(signal.SIGTERM)
         self.assertNotEqual(process.wait(20), 0)
         self.assertFalse(self.state()["writer_active"])
+        self.assertEqual(self.state()["gates"]["slow"], "NotRun")
         self.cli("accept", ok=False)
 
 
@@ -231,7 +387,7 @@ class PersonalSkill(unittest.TestCase):
             for args in [["init", "-q"], ["-c", "user.name=Demo", "-c",
                          "user.email=demo@example.invalid", "commit", "--allow-empty", "-qm", "base"]]:
                 subprocess.check_call(["git", *args], cwd=repo)
-            subprocess.check_output(cli + ["start", name, "S", "low", "sample"], cwd=repo)
+            subprocess.check_output(cli + ["start", name, "S", "low", "sample", "--gate", "fixture"], cwd=repo)
             self.assertFalse((repo / ".claude").exists())
         for name in ["first", "second"]:
             status = json.loads(subprocess.check_output(cli + ["status"], cwd=self.root / name))
