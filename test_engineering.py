@@ -269,6 +269,80 @@ class Workflow(unittest.TestCase):
         self.cli("submit")
         self.assertEqual(self.git("rev-parse", "uaef/T1-1"), sha)
 
+    def assert_switch_works(self, name):
+        sha = self.git("rev-parse", "HEAD")
+        wt = self.root.parent / (self.root.name + "-agent")
+        self.git("worktree", "add", "-q", "--detach", str(wt), sha)
+        self.addCleanup(subprocess.call, ["git", "worktree", "remove", "--force", str(wt)], cwd=self.root)
+        subprocess.check_output(["git", "switch", "-c", name, sha], cwd=wt, stderr=subprocess.STDOUT)
+
+    def test_agent_branch_name_is_creatable(self):
+        self.candidate()
+        head = self.git("rev-parse", "HEAD")
+        for name in ["uaef/T10-1", "uaef/T1-1/sub", "uaef/T1-2-tests", "uaef/T1-3"]:
+            self.git("branch", name, head)
+        self.git("pack-refs", "--all")
+        self.git("branch", "uaef/T1-4", head)
+        name = self.state()["agent_branch"]
+        self.assertEqual(name, "uaef/T1-5")
+        self.assert_switch_works(name)
+
+    @unittest.expectedFailure  # defect: a branch named exactly "uaef" blocks every uaef/... name
+    def test_agent_branch_with_branch_named_uaef(self):
+        self.candidate()
+        self.git("branch", "uaef", self.git("rev-parse", "HEAD"))
+        self.assert_switch_works(self.state()["agent_branch"])
+
+    def test_base_version_checkpoints_keep_working(self):
+        head = self.git("rev-parse", "HEAD")
+        path = Path(self.git("rev-parse", "--absolute-git-dir")) / "uaef" / "checkpoint.json"
+        path.parent.mkdir(exist_ok=True)
+        task = dict(ticket="T1", criteria="x", branch="main", base=head, stage="active", risk="low",
+                    size="S", roles=["developer"])
+        path.write_text(json.dumps(task))
+        self.assertEqual(self.state()["gates"], {})
+        self.commit("updated")
+        self.cli("submit")
+        sha = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.state()["task"]["stage"], "review")
+        self.cli("accept", ok=False)  # no check yet: old rule needs one
+        self.cli("rework")
+        self.commit("again")
+        self.cli("submit")
+        self.check()
+        self.assertEqual(self.state()["gates"], {"fixture": "Passed"})
+        self.cli("accept")
+        done = self.state()["task"]
+        self.assertEqual((done["stage"], len(done["attempts"]), done["attempts"][0]["sha"]), ("done", 1, sha))
+
+    def test_base_version_checkpoint_with_attempts_and_failed_check(self):
+        self.candidate()
+        self.check(1)
+        path = Path(self.git("rev-parse", "--absolute-git-dir")) / "uaef" / "checkpoint.json"
+        task = json.loads(path.read_text())
+        task.pop("gates")  # a checkpoint written before gates existed
+        path.write_text(json.dumps(task))
+        self.cli("accept", ok=False)
+        self.assertEqual(self.state()["gates"], {"fixture": "Failed"})
+
+    @unittest.expectedFailure  # defect: directory permission alone is reported as confined
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs POSIX permissions")
+    def test_isolation_not_confined_while_files_are_writable(self):
+        wt = self.root.parent / (self.root.name + "-wt")
+        self.git("worktree", "add", "-q", str(wt), "-b", "agent")
+        locked = [self.root, self.root / ".git" / "hooks", self.root / ".git" / "config"]
+        modes = {p: p.stat().st_mode for p in locked}
+        for p in locked:
+            p.chmod(modes[p] & ~0o222)
+        try:
+            level = json.loads(self.cli("isolation", cwd=wt))["level"]
+            writable = os.access(self.root / "sample", os.W_OK)
+        finally:
+            for p in locked:
+                p.chmod(modes[p])
+        self.assertTrue(writable)  # files inside the "protected" directory can still be written
+        self.assertNotEqual(level, "confined")
+
     def test_stale_worktree_keeps_branch(self):
         self.candidate()
         self.git("worktree", "add", "-q", ".claude/worktrees/old", "-b", "uaef/T1-1")
