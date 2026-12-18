@@ -149,15 +149,85 @@ class Updates(unittest.TestCase):
         self.assertEqual((self.root / self.REVIEWER).read_text(), self.old["files"][self.REVIEWER])
         self.assertNotIn("Edit", (self.root / self.REVIEWER).read_text())
 
-    def test_other_frontmatter_and_multiline_values(self):
+    def test_other_frontmatter_lines(self):
         self.edit(u.ROLES[0], "model: sonnet", "model: opus\npermissionMode: bypassPermissions")
         self.edit(u.SKILL + "SKILL.md", "disable-model-invocation: true",
-                  "allowed-tools:\n  - Bash(rm:*)\n  - Write\ndisable-model-invocation: true")
+                  "allowed-tools: Bash, Write\ndisable-model-invocation: true")
         preview = self.call("update")
         for line in ["  - model: sonnet", "  + model: opus", "  + permissionMode: bypassPermissions",
-                     "  + allowed-tools:", "  +   - Bash(rm:*)", "  +   - Write"]:
+                     "  + allowed-tools: Bash, Write"]:
             self.assertIn(line, preview)
         self.assertIn("PERMISSIONS CHANGE", preview)
+
+    def test_shipped_files_are_simple(self):
+        package = install.bundle()
+        for name in u.ROLES + [u.SKILL + "SKILL.md"]:
+            self.assertIsNotNone(u.simple(package["files"][name]), name)
+        self.assertIn("argument-hint", package["files"][u.SKILL + "SKILL.md"])
+
+    def assert_unreliable(self, name=None, old_edit=None, expect=None):
+        """The preview must warn, show the new frontmatter and print no raw control character."""
+        if old_edit:
+            old = copy.deepcopy(self.old)
+            old["files"][name] = old_edit(old["files"][name])
+            u.save(self.state / "current.json", old)
+        preview = self.call("update")
+        self.assertIn("PERMISSIONS CHANGE", preview)
+        self.assertIn("cannot be compared reliably", preview)
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in preview), repr(preview))
+        if expect:
+            self.assertIn(expect, preview)
+        return preview
+
+    def test_unreliable_tools_values(self):
+        for value in ["", "[]", "null", "NULL", "~", '"Read, Edit"', "Read,, Bash", "Read, Bash(a, b)", "Bash;Edit"]:
+            with self.subTest(value=value):
+                self.new = copy.deepcopy(self.old)
+                self.new["files"][u.SKILL + "VERSION"] = "6.0.0\n"
+                self.new["version"] = "6.0.0"
+                self.edit(self.REVIEWER, "tools: Read, Grep, Glob, Bash", "tools: " + value)
+                self.assert_unreliable()
+
+    def test_duplicate_key(self):
+        self.edit(self.REVIEWER, "tools: Read, Grep, Glob, Bash",
+                  "tools: Read, Grep, Glob, Bash, Edit\ntools: Read, Grep, Glob, Bash")
+        self.assert_unreliable(expect="tools: Read, Grep, Glob, Bash, Edit")
+
+    def test_quoted_tools_key_and_description_forms(self):
+        self.edit(self.REVIEWER, "description: ", "description: &x ")
+        self.assert_unreliable()
+        self.new = copy.deepcopy(self.old)
+        self.new["files"][u.SKILL + "VERSION"] = "6.0.0\n"
+        self.new["version"] = "6.0.0"
+        self.edit(self.REVIEWER, "model: sonnet", "description: x\n  tools: Edit\nmodel: sonnet")
+        self.assert_unreliable()
+
+    def test_crlf_and_bom(self):
+        crlf = lambda text: text.replace("\n", "\r\n")
+        self.new["files"][self.REVIEWER] = crlf(self.new["files"][self.REVIEWER]).replace(
+            "Bash\r\n", "Bash, Edit\r\n")
+        self.publish()
+        self.assert_unreliable(self.REVIEWER, crlf)
+        self.new["files"][self.REVIEWER] = "\ufeff" + self.old["files"][self.REVIEWER]
+        self.publish()
+        self.assert_unreliable()
+
+    def test_old_only_unreliable(self):
+        self.new["files"][self.REVIEWER] = self.old["files"][self.REVIEWER]
+        self.publish()
+        self.assert_unreliable(self.REVIEWER, lambda text: text.replace("tools:", "tools: null\ntools:"))
+
+    def test_control_characters_are_escaped(self):
+        self.edit(self.REVIEWER, "model: sonnet", "model: sonnet\x1b[2J\r\u202e hidden")
+        preview = self.assert_unreliable(expect="\\x1b[2J\\r\\u202e")
+        self.assertNotIn("\x1b", preview)
+        self.assertEqual(u.esc("a\n\x1b\u202e", "\n"), "a\n\\x1b\\u202e")
+
+    def test_changelog_is_escaped(self):
+        self.old["files"][u.SKILL + "CHANGELOG.md"] = "line\n\x1b[2Jtwo\n"
+        u.save(self.state / "current.json", self.old)
+        shown = self.call("changelog")
+        self.assertEqual(shown, "line\n\\x1b[2Jtwo\n\n")
 
     def test_removed_tools_key_means_every_tool(self):
         self.edit(self.REVIEWER, "tools: Read, Grep, Glob, Bash\n", "")

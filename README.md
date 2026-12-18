@@ -102,6 +102,16 @@ When tools are added or other frontmatter changes, a `PERMISSIONS CHANGE` line a
 review before confirming. A profile without a `tools` key inherits every tool, so removing
 the key widens access. The confirmed run prints the same disclosure again.
 
+The comparison fails closed. It only trusts plain frontmatter: `---` lines around
+`key: value` lines with unique keys, non-empty printable values, no YAML anchors, tags or
+block scalars, quoted values only outside `tools`, and `tools` as a comma-separated list of
+plain names. For anything else (empty, `[]` or null tools, duplicate keys, continuation
+lines, CRLF line ends, a BOM, control characters, in the old or the new file) the preview
+always prints `PERMISSIONS CHANGE`, says the frontmatter cannot be compared reliably and
+prints the whole new frontmatter. The update is not refused, because a later version may
+legitimately use hooks. Text taken from a bundle is printed with control and bidi characters
+escaped. The shipped files are plain.
+
 ## How it works
 
 ![Start with scope and risk, submit a commit, run checks, collect required reviews and accept the same SHA. Rework clears previous evidence.](docs/assets/workflow.svg)
@@ -184,9 +194,9 @@ The reviewer and security roles are read-only by instruction plus missing edit t
 
 ### Branches and isolation
 
-`status` and `resume` print `agent_branch`, the next unused `uaef/TICKET-N` for the active task (existing branches, `-tests` or suffixed variants and refs of that exact name count as used), and `agent_branches`, the existing `uaef/TICKET-N` branches with their SHA. The main session passes that name to the agent. Agents stop when it exists, and nothing resets, overwrites or deletes a branch. For rework the previous candidate SHA is the base.
+`status` and `resume` print `agent_branch`, the next unused `uaef/TICKET-N` for the active task (existing branches, `-tests` or suffixed variants and refs of that exact name count as used), and `agent_branches`, the existing `uaef/TICKET-N` and `uaef/TICKET-N-SUFFIX` branches with their SHA (a suffix cannot start with a digit, so ticket T does not list branches of ticket T-1). The main session passes that name to the agent. Agents stop when it exists, and nothing resets, overwrites or deletes a branch. For rework the previous candidate SHA is the base.
 
-`python3 "$CLI" isolation` is a read-only command an agent runs inside its own worktree. It prints JSON with `worktree`, `main_checkout`, `level` and `writable_outside`. It never writes: it asks the operating system with `os.access` whether the main checkout, the common Git `hooks` directory and `config`, and the directory holding this script are writable for the current process. `shared` means the process is in the main checkout. `confined` means none of those paths is writable. Otherwise `worktree`, which is also the answer when it cannot tell (for example a repository without a standard `.git` directory). It is a passive check of OS-level permission as seen by the process. `confined` says nothing about reads, the network or the rest of the filesystem. The main session treats `worktree` as unenforced isolation and runs one writer at a time.
+`isolation` needs Git 2.31 or newer (`rev-parse --path-format`). `python3 "$CLI" isolation` is a read-only command an agent runs inside its own worktree. It prints JSON with `worktree`, `main_checkout`, `level` and `writable_outside`. It never writes: it asks the operating system with `os.access` whether the main checkout, the common Git `hooks` directory and `config`, and the directory holding this script are writable for the current process. `shared` means the process is in the main checkout. `confined` means none of those paths is writable. Otherwise `worktree`, which is also the answer when it cannot tell (for example a repository without a standard `.git` directory). It is a passive check of OS-level permission as seen by the process. `confined` covers only the listed paths. It says nothing about reads, the network, other agents' worktrees or the rest of the filesystem. The main session treats `worktree` as unenforced isolation and runs one writer at a time.
 
 Claude Code starts agent worktrees from the remote default branch unless `worktree.baseRef` is `head`. The profiles therefore switch to the supplied commit first. Ignored files such as dependencies and local settings are missing in a new worktree.
 
@@ -236,6 +246,7 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 - **One active task per worktree.** Use one integration checkout. The CLI does not schedule agents, merge or deploy.
 - **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review summary. Keep secrets out of criteria, commands and evidence.
 - **Gates are declared by the operator.** The CLI enforces that declared gates passed on the current commit. It cannot know that the declared gates are sufficient.
+- **The update preview does not pin the asset.** If a maintainer replaced the release asset between preview and confirm, the confirmed run prints the disclosure again but does not stop. Release attestations are on the roadmap for this reason.
 - **Read-only roles are not enforced.** Reviewer and security have Bash. Their read-only role is an instruction plus missing edit tools.
 - **Worktrees are not a sandbox.** Claude Code keeps file tools inside an agent's worktree, but a shell command can still write elsewhere. Use OS sandboxing or your own PreToolUse hook when agents must be confined. Setup leaves hooks untouched.
 - **Command-rewriting hooks.** In auto mode, a hook that rewrites a shell command can leave the call without a permission verdict. The agent profiles treat that as a refusal, stop and report it. Try your hook setup in a disposable repository first.
@@ -244,7 +255,7 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 ## Roadmap
 
 - Adaptive parallel orchestration (independent tasks in parallel, a configurable limit, no parallel writers without verified isolation) after this hardening.
-- Release attestations as an independent integrity check beyond the GitHub digest.
+- Release attestations as an independent integrity check beyond the GitHub digest. They would also pin the asset between preview and confirm.
 
 ## Development
 

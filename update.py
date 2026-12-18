@@ -46,24 +46,40 @@ def validate(bundle):
     return tag
 
 
-def front(text):
-    """Frontmatter as key -> its lines (continuations included), without description."""
+KEY = re.compile(r"[A-Za-z][A-Za-z-]*")
+TOOL = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(\([^()]*\))?")
+
+
+def esc(text, keep=""):
+    """Escape control, format and bidi characters so remote text cannot move the cursor."""
+    return "".join(c if c.isprintable() or c in keep else c.encode("unicode_escape").decode()
+                   for c in text)
+
+
+def simple(text):
+    """Frontmatter as {key: value} when it is plain `key: value` lines, else None."""
     lines = text.split("\n")
-    blocks, key = {}, None
-    if lines[0] == "---" and "---" in lines[1:]:
-        for line in lines[1:lines.index("---", 1)]:
-            if line[:1] not in (" ", "\t", "-") and ":" in line:
-                key = line.split(":")[0].strip()
-                blocks[key] = []
-            if key:
-                blocks[key].append(line)
-    blocks.pop("description", None)
-    return blocks
+    if lines[0] != "---" or "---" not in lines[1:]:
+        return None
+    found = {}
+    for line in lines[1:lines.index("---", 1)]:
+        key, sep, value = line.partition(": ")
+        quoted = len(value) > 1 and value[0] in "\"'" and value[-1] == value[0]
+        if (not sep or not KEY.fullmatch(key) or key in found or not value.strip() or value != value.strip()
+                or not line.isprintable() or (value[0] in "&*!|>{?%@`[" or value[0] in "\"'") and not quoted
+                or quoted and key == "tools"):
+            return None
+        found[key] = value
+    if "tools" in found:
+        names = [name.strip() for name in found["tools"].split(",")]
+        if not all(TOOL.fullmatch(n) and n.lower() != "null" for n in names):
+            return None
+    found.pop("description", None)
+    return found
 
 
-def tools(lines):
-    text = "\n".join(lines).split(":", 1)[1]
-    return {re.sub(r"^[\s-]+", "", t).strip(" []'\"") for t in re.split(r"[,\n]", text)} - {""}
+def tools(value):
+    return {name.strip() for name in value.split(",")}
 
 
 def disclose(old, new):
@@ -73,15 +89,22 @@ def disclose(old, new):
     for name in FILES:
         if not (name in ROLES or name == SKILL + "SKILL.md"):
             continue
-        before, after = front(old["files"][name]), front(new["files"][name])
+        before, after = simple(old["files"][name]), simple(new["files"][name])
+        if before is None or after is None:
+            lines = new["files"][name].split("\n")
+            lines = lines[1:lines.index("---", 1)] if lines[0] == "---" and "---" in lines[1:] else lines[:20]
+            print(name + ": frontmatter cannot be compared reliably. Full new frontmatter:")
+            print("\n".join("  | " + esc(line) for line in lines))
+            risky = True
+            continue
         out = []
         for key in sorted(before.keys() | after.keys()):
             if before.get(key) == after.get(key):
                 continue
             if key == "tools" and key in before and key in after:
                 added, removed = tools(after[key]) - tools(before[key]), tools(before[key]) - tools(after[key])
-                out.append(f"  tools added: {', '.join(sorted(added)) or 'none'}; "
-                           f"removed: {', '.join(sorted(removed)) or 'none'}")
+                out.append(f"  tools added: {esc(', '.join(sorted(added))) or 'none'}; "
+                           f"removed: {esc(', '.join(sorted(removed))) or 'none'}")
                 risky = risky or bool(added)
                 continue
             if key == "tools":
@@ -89,8 +112,8 @@ def disclose(old, new):
                                              if key in before else "added: the profile is restricted"))
                 risky = risky or key in before
                 continue
-            out += ["  - " + line for line in before.get(key, []) if line not in after.get(key, [])]
-            out += ["  + " + line for line in after.get(key, []) if line not in before.get(key, [])]
+            out += [f"  {sign} {esc(key)}: {esc(table[key])}" for sign, table in (("-", before), ("+", after))
+                    if key in table]
             risky = True
         print("\n".join([name + (":" if out else ": unchanged")] + out))
     changed = [n for n in FILES if old["files"][n] != new["files"][n]]
@@ -221,10 +244,10 @@ def run(root, args):
         write(pref, args.choice)
         channel = args.choice
     if command in ("version", "channel"):
-        print(current, channel)
+        print(esc(f"{current} {channel}"))
         return
     if command == "changelog":
-        print(old["files"][SKILL + "CHANGELOG.md"])
+        print(esc(old["files"][SKILL + "CHANGELOG.md"], "\n"))
         return
     if command == "rollback":
         package = read(state / "previous.json")
@@ -244,7 +267,7 @@ def run(root, args):
                 print("No newer release on", channel)
             return
         _, tag, digest = result
-    print(f"{command}: {current} -> {tag} ({channel})")
+    print(esc(f"{command}: {current} -> {tag} ({channel})"))
     if command in ("check-update", "daily"):
         print("Use /ua update to preview")
         return
@@ -256,7 +279,7 @@ def run(root, args):
         return
     require(args.confirm == tag, "Version changed. Preview again.")
     replace(root, old, package)
-    print("Installed", tag)
+    print("Installed", esc(tag))
 
 
 def locked(root, operation):

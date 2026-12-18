@@ -87,7 +87,7 @@ def agent_branches(task):
     for line in git("for-each-ref", "--format=%(refname) %(objectname)").splitlines():
         name, sha = line.split()
         refs[name] = sha
-    pattern = re.compile(rf"uaef/{re.escape(ticket)}-\d+(-.+)?")
+    pattern = re.compile(rf"uaef/{re.escape(ticket)}-\d+(-[^0-9].*)?")
     found = {name[11:]: sha for name, sha in refs.items()
              if name.startswith("refs/heads/") and pattern.fullmatch(name[11:])}
 

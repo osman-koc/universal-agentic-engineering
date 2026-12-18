@@ -4,7 +4,9 @@
 - accept requires every recorded check and every declared gate to pass. status and resume show gates as Passed, Failed or NotRun.
 - status and resume show agent_branch (the next unused uaef/TICKET-N) and agent_branches. start rejects tickets that cannot form a branch name. Agent profiles use the supplied branch, never reset or overwrite one and stop when it exists.
 - New read-only isolation command reports whether a process can write outside its worktree (shared, worktree or confined). It is a passive permission check, not enforcement.
-- Update and rollback previews download and validate the target bundle and list permission-relevant frontmatter changes (tools, model, hooks and others). The same disclosure is printed again on the confirmed run.
+- Update and rollback previews download and validate the target bundle and list frontmatter changes except description (tools added and removed, other keys as removed and added lines), plus other changed files. The same disclosure is printed again on the confirmed run. It fails closed: frontmatter that is not plain `key: value` lines (empty or null tools, duplicate keys, quoted tools, continuation lines, CRLF, BOM, control characters) always prints PERMISSIONS CHANGE with the full new frontmatter. Remote text is printed with control characters escaped.
+- The preview does not pin the asset. A replaced asset is disclosed again on the confirmed run, but the run is not stopped.
+- agent_branches no longer lists branches of another ticket such as uaef/T-1-1 for ticket T.
 
 ## 6.0.0-alpha.4
 - Developer and tester profiles write and run tests in their own worktree. Reviewer and security inspect with Bash and have no edit tools.

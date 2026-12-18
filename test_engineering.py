@@ -248,6 +248,15 @@ class Workflow(unittest.TestCase):
         self.assertEqual(status["agent_branch"], "uaef/T1-3")
         self.assertEqual(status["agent_branches"], {"uaef/T1-1-tests": head, "uaef/T1-2-x": head})
 
+    def test_other_ticket_with_dash_is_not_listed(self):
+        self.candidate()
+        head = self.git("rev-parse", "HEAD")
+        for name in ["uaef/T1-1-1", "uaef/T1-1-22", "uaef/T1-1-a"]:
+            self.git("branch", name, head)
+        status = self.state()
+        self.assertEqual(list(status["agent_branches"]), ["uaef/T1-1-a"])
+        self.assertEqual(status["agent_branch"], "uaef/T1-2")
+
     def test_rework_with_existing_agent_branch(self):
         self.candidate()
         sha = self.git("rev-parse", "HEAD")
