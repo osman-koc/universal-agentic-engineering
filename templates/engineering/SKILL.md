@@ -6,19 +6,20 @@ Use the trusted absolute CLI path supplied by the owner. Run from the target rep
 root. Read AGENTS.md and inspect status before acting. For resume, reconcile the
 checkpoint with Git and stop if ownership or state is ambiguous.
 Run start ID SIZE RISK "criteria" --gate LABEL after scope approval, declaring every required
-gate (one --gate per label). Follow the printed roles.
+gate (one --gate per label, proposed from the project's real checks and confirmed by the
+owner). A status policy of legacy means no declared gates: tell the owner and offer
+adopt --gate LABEL, never adopt without them. Follow the printed roles.
 Delegate implementation to uaef-developer, also for small changes. For size S with low
 risk override its model with a small, inexpensive one such as haiku. Give each agent the
 ticket, base or candidate SHA, scope, criteria and gates. Right before each dispatch read
-agent_branch from status and give it as the branch name (parallel agents get distinct
-suffixes such as -a). If agent_branch is null during an active task, stop and tell the
+agent_branch from status and give it as the branch name. If agent_branch is null during an active task, stop and tell the
 owner. For rework pass the previous candidate SHA as the base plus the
 findings. On resume inspect agent_branches and git worktree list before dispatching again.
-Never delete or reset those branches without the owner. Give each writing agent the full
-command line for isolation (run inside its worktree) and act on its level: shared means
-stop; worktree means one writer at a time and tell the owner isolation is not enforced;
-confined allows parallel writers on disjoint files. After review agents finish, run
-status and require candidate_current true. After a developer finishes, require that HEAD,
+Never delete or reset those branches without the owner. Run one writing agent at a time,
+whatever the isolation level. Give each writing agent the full command line for isolation
+(run inside its worktree): shared means stop. worktree and restricted are observations of
+file permissions, never enforcement, so tell the owner isolation is not enforced. After
+review agents finish, run status and require candidate_current true. After a developer finishes, require that HEAD,
 branch and dirty of the main checkout are unchanged. Read the resulting diff yourself,
 then integrate the candidate commit into the task branch after authorization.
 Implement directly only when isolated agents are unavailable.

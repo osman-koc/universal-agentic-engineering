@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,9 +42,18 @@ class Updates(unittest.TestCase):
 
     def call(self, command, confirm=None, choice=None):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            u.run(self.root, argparse.Namespace(command=command, choice=choice, confirm=confirm))
-        return out.getvalue()
+        try:
+            with contextlib.redirect_stdout(out):
+                u.run(self.root, argparse.Namespace(command=command, choice=choice, confirm=confirm))
+        finally:
+            self.printed = out.getvalue()
+        return self.printed
+
+    def token(self, command):
+        """The exact --confirm value the preview prints."""
+        lines = [x for x in self.call(command).splitlines() if x.startswith("Confirm with exactly: --confirm ")]
+        self.assertEqual(len(lines), 1)
+        return lines[0].split("--confirm ")[1]
 
     def edit(self, name, old, new):
         text = self.new["files"][name]
@@ -54,9 +64,9 @@ class Updates(unittest.TestCase):
     def test_preview_install_rollback(self):
         self.call("update")
         u.verify(self.root, self.old)
-        self.call("update", "6.0.0")
+        self.call("update", self.token("update"))
         u.verify(self.root, self.new)
-        self.call("rollback", self.old["version"])
+        self.call("rollback", self.token("rollback"))
         u.verify(self.root, self.old)
 
     def test_confirm_exact(self):
@@ -68,13 +78,13 @@ class Updates(unittest.TestCase):
         path = self.root / u.ROLES[0]
         path.write_text("custom")
         with self.assertRaises(ValueError):
-            self.call("update", "6.0.0")
+            self.call("update", self.token("update"))
         self.assertEqual(path.read_text(), "custom")
 
     def test_digest(self):
         self.rows[0]["assets"][0]["digest"] = "bad"
         with self.assertRaises(ValueError):
-            self.call("update", "6.0.0")
+            self.call("update", self.token("update"))
         u.verify(self.root, self.old)
 
     def test_channels(self):
@@ -107,7 +117,7 @@ class Updates(unittest.TestCase):
                 raise OSError("fixture")
             real(path, data)
         with patch.object(u, "write", side_effect=fail), self.assertRaises(OSError):
-            self.call("update", "6.0.0")
+            self.call("update", self.token("update"))
         u.verify(self.root, self.old)
 
     def test_interrupt_restores(self):
@@ -133,19 +143,19 @@ class Updates(unittest.TestCase):
         self.assertLess(preview.index("PERMISSIONS CHANGE"), preview.index("Preview only"))
         self.assertNotIn("description", preview.replace("(description ignored)", ""))
         u.verify(self.root, self.old)
-        confirmed = self.call("update", "6.0.0")
+        confirmed = self.call("update", self.token("update"))
         self.assertIn("tools added: Edit", confirmed)
         self.assertIn("PERMISSIONS CHANGE", confirmed)
         u.verify(self.root, self.new)
 
     def test_rollback_restores_tools(self):
         self.edit(self.REVIEWER, "tools: Read, Grep, Glob, Bash", "tools: Read, Grep, Glob, Bash, Edit")
-        self.call("update", "6.0.0")
+        self.call("update", self.token("update"))
         preview = self.call("rollback")
         self.assertIn("tools added: none; removed: Edit", preview)
         self.assertNotIn("PERMISSIONS CHANGE", preview)
         self.assertIn("Edit", (self.root / self.REVIEWER).read_text())
-        self.call("rollback", self.old["version"])
+        self.call("rollback", self.token("rollback"))
         self.assertEqual((self.root / self.REVIEWER).read_text(), self.old["files"][self.REVIEWER])
         self.assertNotIn("Edit", (self.root / self.REVIEWER).read_text())
 
@@ -170,6 +180,7 @@ class Updates(unittest.TestCase):
         if old_edit:
             old = copy.deepcopy(self.old)
             old["files"][name] = old_edit(old["files"][name])
+            (self.root / name).write_bytes(old["files"][name].encode())
             u.save(self.state / "current.json", old)
         preview = self.call("update")
         self.assertIn("PERMISSIONS CHANGE", preview)
@@ -296,4 +307,83 @@ class Updates(unittest.TestCase):
         self.publish()
         with self.assertRaises(ValueError):
             self.call("update")
+        u.verify(self.root, self.old)
+
+    def refused(self, command, confirm):
+        with self.assertRaisesRegex(ValueError, "Not the previewed change"):
+            self.call(command, confirm)
+        u.verify(self.root, self.old)
+        return self.printed
+
+    def test_plain_version_is_not_a_confirmation(self):
+        self.assertIn("--confirm 6.0.0@", self.call("update"))
+        shown = self.refused("update", "6.0.0")
+        self.assertIn("Changed files:", shown)  # the disclosure is still printed
+        self.refused("update", "6.0.0@" + "0" * 32)
+
+    def test_replaced_asset_with_same_version(self):
+        token = self.token("update")
+        self.new["files"][u.SKILL + "rules.md"] += "different\n"
+        self.publish()
+        self.refused("update", token)
+        self.call("update", self.token("update"))
+        u.verify(self.root, self.new)
+
+    def test_permission_change_between_preview_and_confirm(self):
+        token = self.token("update")
+        self.edit(self.REVIEWER, "tools: Read, Grep, Glob, Bash", "tools: Read, Grep, Glob, Bash, Edit")
+        shown = self.refused("update", token)
+        self.assertIn("tools added: Edit", shown)
+        self.assertIn("PERMISSIONS CHANGE", shown)
+
+    def test_other_baseline_or_command_does_not_match(self):
+        token = self.token("update")
+        self.old["files"][u.SKILL + "CHANGELOG.md"] += "x"
+        u.save(self.state / "current.json", self.old)
+        (self.root / u.SKILL / "CHANGELOG.md").write_bytes(self.old["files"][u.SKILL + "CHANGELOG.md"].encode())
+        self.refused("update", token)
+
+    def test_token_is_not_reusable(self):
+        first = self.token("update")
+        time.sleep(0.05)
+        self.call("update", first)
+        time.sleep(0.05)
+        self.call("rollback", self.token("rollback"))
+        u.verify(self.root, self.old)
+        self.refused("update", first)  # same bundles as before, but current.json was rewritten twice
+
+    def test_update_token_does_not_confirm_rollback(self):
+        update_hash = self.token("update").split("@")[1]
+        time.sleep(0.05)
+        self.call("update", self.token("update"))
+        time.sleep(0.05)
+        self.assertNotEqual(update_hash, self.token("rollback").split("@")[1])
+        with self.assertRaisesRegex(ValueError, "Not the previewed change"):
+            self.call("rollback", self.old["version"] + "@" + update_hash)
+        u.verify(self.root, self.new)
+        self.assertNotEqual(u.token("update", self.new, self.old, 1), u.token("rollback", self.new, self.old, 1))
+
+    def test_local_modification_after_preview(self):
+        token = self.token("update")
+        path = self.root / u.ROLES[0]
+        path.write_text("custom")
+        with self.assertRaisesRegex(ValueError, "Local change"):
+            self.call("update", token)
+        self.assertEqual(path.read_text(), "custom")
+        with self.assertRaisesRegex(ValueError, "Local change"):
+            self.call("update")  # the preview also blocks
+        self.assertEqual(path.read_text(), "custom")
+
+    def test_rollback_warns_when_checkpoint_format_drops(self):
+        engine = u.SKILL + "engineering.py"
+        self.assertIn("FORMAT = ", self.new["files"][engine])  # shipped bundle carries it
+        self.new["files"][engine] = self.new["files"][engine].replace("FORMAT = 2", "FORMAT = 3")
+        self.publish()
+        self.call("update", self.token("update"))
+        lower = "stay locked in the older version"
+        self.assertNotIn(lower, self.call("update"))
+        preview = self.call("rollback")
+        self.assertIn(lower, preview)
+        self.assertIn("nothing is lost".capitalize(), preview)
+        self.call("rollback", self.token("rollback"))
         u.verify(self.root, self.old)

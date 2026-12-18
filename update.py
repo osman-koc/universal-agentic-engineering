@@ -232,6 +232,17 @@ def replace(root, old, new):
         raise
 
 
+def token(command, new, old, stamp):
+    """Identifies one exact change: command, target bundle, installed bundle and its install time."""
+    blob = json.dumps([command, new, old, stamp], sort_keys=True).encode()
+    return hashlib.sha256(blob).hexdigest()[:32]
+
+
+def format_of(bundle):
+    found = re.search(r"^FORMAT = (\d+)$", bundle["files"][SKILL + "engineering.py"], re.M)
+    return int(found.group(1)) if found else 0
+
+
 def run(root, args):
     state = safe(root, "ua-state")
     old = read(state / "current.json")
@@ -274,11 +285,17 @@ def run(root, args):
         return
     if command == "update":
         package = download(tag, digest)
+    verify(root, old)
     disclose(old, package)
+    if command == "rollback" and format_of(package) < format_of(old):
+        print("Tasks with declared gates saved by this version stay locked in the older version "
+              "until you update again or abandon them. Nothing is lost.")
+    expected = f"{tag}@" + token(command, package, old, (state / "current.json").stat().st_mtime_ns)
     if not args.confirm:
+        print("Confirm with exactly: --confirm " + expected)
         print("Preview only. Replaces personal skill and four agents. Project files stay unchanged.")
         return
-    require(args.confirm == tag, "Version changed. Preview again.")
+    require(args.confirm == expected, "Not the previewed change. Preview again.")
     replace(root, old, package)
     print("Installed", esc(tag))
 

@@ -15,6 +15,8 @@ from unittest.mock import patch
 import engineering
 from engineering import BASE, route
 
+FIXTURES = BASE / "fixtures"
+
 
 class Workflow(unittest.TestCase):
     def setUp(self):
@@ -157,7 +159,7 @@ class Workflow(unittest.TestCase):
         self.cli("abandon", "wrong risk")
         self.assertEqual(self.state()["task"], {})
         saved = json.loads(next((self.root / ".git/uaef").glob("abandoned-T1-*.json")).read_text())
-        self.assertEqual(saved["abandoned"], "wrong risk")
+        self.assertEqual(saved["task"]["abandoned"], "wrong risk")  # a gated task is stored wrapped
         self.cli("start", "T1", "S", "high", "again", "--gate", "fixture")
 
     def test_separator_and_unknown_command(self):
@@ -341,14 +343,14 @@ class Workflow(unittest.TestCase):
         self.candidate()
         self.check(1)
         path = Path(self.git("rev-parse", "--absolute-git-dir")) / "uaef" / "checkpoint.json"
-        task = json.loads(path.read_text())
+        task = json.loads(path.read_text())["task"]  # saved wrapped, because it has gates
         task.pop("gates")  # a checkpoint written before gates existed
         path.write_text(json.dumps(task))
         self.cli("accept", ok=False)
         self.assertEqual(self.state()["gates"], {"fixture": "Failed"})
 
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs POSIX permissions")
-    def test_isolation_not_confined_while_files_are_writable(self):
+    def test_isolation_not_restricted_while_files_are_writable(self):
         wt = self.root.parent / (self.root.name + "-wt")
         self.git("worktree", "add", "-q", str(wt), "-b", "agent")
         tool = self.root.parent / (self.root.name + "-tool")
@@ -366,7 +368,7 @@ class Workflow(unittest.TestCase):
             for p in locked:
                 p.chmod(modes[p])
         self.assertTrue(writable)  # files inside the "protected" directory can still be written
-        self.assertNotEqual(level, "confined")
+        self.assertNotEqual(level, "restricted")
 
     def test_stale_worktree_keeps_branch(self):
         self.candidate()
@@ -406,14 +408,15 @@ class Workflow(unittest.TestCase):
         os.chdir(before)
         return json.loads(out.getvalue())
 
-    def test_isolation_confined_and_shared(self):
+    def test_isolation_restricted_and_shared(self):
         path = self.worktree()
         report = self.isolation(path, False)
-        self.assertEqual((report["level"], report["writable_outside"]), ("confined", []))
+        self.assertEqual((report["level"], report["writable_outside"]), ("restricted", []))
+        self.assertEqual(report["enforcement"], "unverified")  # a diagnostic, never an authorization
         self.assertEqual(self.isolation(self.root, False)["level"], "shared")
         self.assertEqual(self.isolation(path, True)["level"], "worktree")
 
-    def test_isolation_unreadable_directory_is_not_confined(self):
+    def test_isolation_unreadable_directory_is_not_restricted(self):
         path = self.worktree()
         with patch.object(Path, "iterdir", side_effect=PermissionError("fixture")):
             report = self.isolation(path, False)
@@ -458,6 +461,185 @@ class Workflow(unittest.TestCase):
         self.assertFalse(self.state()["writer_active"])
         self.assertEqual(self.state()["gates"]["slow"], "NotRun")
         self.cli("accept", ok=False)
+
+
+    # Checkpoints across versions. Old CLIs are exact copies of the tagged files.
+    OLD = {"alpha4": FIXTURES / "engineering_alpha4.py", "alpha6": FIXTURES / "engineering_alpha6.py"}
+
+    def old_cli(self, name, *args):
+        return subprocess.run([sys.executable, self.OLD[name], *args], cwd=self.root,
+                              text=True, capture_output=True)
+
+    def start_old(self, name, ticket="T1", gates=()):
+        args = [x for g in gates for x in ("--gate", g)]
+        result = self.old_cli(name, "start", ticket, "S", "low", "sample must change", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @property
+    def path(self):
+        return self.root / ".git" / "uaef" / "checkpoint.json"
+
+    def stage(self, stage):
+        """A gated task (unit, integration) in the given stage, written by the new CLI."""
+        self.cli("start", "T1", "S", "low", "sample must change", "--gate", "unit", "--gate", "integration")
+        if stage == "active":
+            return
+        self.commit("updated")
+        self.cli("submit")
+        if stage == "review":
+            return
+        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+        self.cli("check", "--label", "integration", sys.executable, "-c", "pass")
+        self.cli("accept")
+
+    def mutations(self, name):
+        sha = self.git("rev-parse", "HEAD")
+        gate = ["--gate", "g"] if name == "alpha6" else []
+        return [["accept"], ["rework"], ["submit"], ["check", "--label", "unit", sys.executable, "-c", "pass"],
+                ["review", "tester", sha, "evidence"], ["start", "T2", "S", "low", "other", *gate]]
+
+    def test_old_cli_refuses_wrapped_task(self):
+        for stage in ["active", "review"]:
+            with self.subTest(stage=stage):
+                self.stage(stage)
+                data = json.loads(self.path.read_text())
+                self.assertEqual((data["format"], data["task"]["gates"]), (2, ["unit", "integration"]))
+                self.assertTrue(data["stage"].startswith("locked: finish with /ua"))
+                before = self.path.read_bytes()
+                for name in self.OLD:
+                    for args in self.mutations(name):
+                        result = self.old_cli(name, *args)
+                        self.assertNotEqual(result.returncode, 0, (name, args))
+                        self.assertEqual(self.path.read_bytes(), before, (name, args))
+                if stage == "review":
+                    # The new CLI continues. Only the unit gate has run, so acceptance must still refuse.
+                    self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+                    self.cli("accept", ok=False)
+                    self.cli("check", "--label", "integration", sys.executable, "-c", "pass")
+                    self.cli("accept")
+                else:
+                    self.commit("updated")
+                    self.cli("submit")
+                    self.cli("abandon", "next case")
+                    self.git("reset", "-q", "--hard", "HEAD~1")
+
+    def test_old_cli_can_start_after_done(self):
+        for name in self.OLD:
+            with self.subTest(name=name):
+                self.stage("done")
+                self.assertEqual(json.loads(self.path.read_text())["stage"], "done")
+                self.start_old(name, "T2", ["g"] if name == "alpha6" else [])
+                self.assertEqual(self.state()["task"]["ticket"], "T2")
+                self.assertEqual(self.state()["policy"], "gates" if name == "alpha6" else "legacy")
+                self.cli("abandon", "next case")
+                self.git("reset", "-q", "--hard", "HEAD~1")
+
+    def test_old_abandon_moves_wrapper_aside_and_keeps_evidence(self):
+        self.stage("review")
+        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+        self.assertEqual(self.old_cli("alpha4", "abandon", "old tool").returncode, 0)
+        self.assertFalse(self.path.exists())
+        saved = json.loads(next((self.root / ".git/uaef").glob("abandoned-T1-*.json")).read_text())
+        self.assertEqual(saved["abandoned"], "old tool")
+        self.assertEqual(saved["task"]["checks"][0]["suite"], "unit")
+
+    def test_new_abandon_keeps_evidence_in_both_forms(self):
+        self.stage("review")
+        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+        self.cli("abandon", "gated")
+        saved = json.loads(next((self.root / ".git/uaef").glob("abandoned-T1-*.json")).read_text())
+        self.assertEqual((saved["task"]["abandoned"], saved["task"]["checks"][0]["suite"]), ("gated", "unit"))
+        self.start_old("alpha4")  # a flat legacy task
+        self.cli("abandon", "legacy")
+        saved = [json.loads(p.read_text()) for p in (self.root / ".git/uaef").glob("abandoned-*.json")]
+        self.assertIn("legacy", [d.get("abandoned") for d in saved])
+
+    def test_flat_alpha4_task_continues_as_legacy(self):
+        self.start_old("alpha4")
+        self.commit("updated")
+        self.assertEqual(self.old_cli("alpha4", "submit").returncode, 0)
+        status = self.state()
+        self.assertEqual((status["policy"], status["gates"]), ("legacy", {}))
+        self.cli("check", "--label", "a", sys.executable, "-c", "pass")
+        self.assertNotIn("gates", json.loads(self.path.read_text()))  # stays flat for older tools
+        result = subprocess.run([sys.executable, BASE / "engineering.py", "accept"], cwd=self.root,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("legacy", result.stderr)
+        self.assertEqual(self.state()["task"]["stage"], "done")
+
+    def test_flat_alpha6_task_with_gates_continues(self):
+        self.start_old("alpha6", gates=["unit", "integration"])
+        self.commit("updated")
+        self.assertEqual(self.old_cli("alpha6", "submit").returncode, 0)
+        self.assertEqual(self.state()["policy"], "gates")
+        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+        self.assertEqual(json.loads(self.path.read_text())["format"], 2)  # protected from now on
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "integration", sys.executable, "-c", "pass")
+        self.cli("accept")
+
+    def test_unknown_format_is_refused_untouched(self):
+        self.stage("review")
+        data = json.loads(self.path.read_text())
+        data["format"] = 3
+        self.path.write_text(json.dumps(data))
+        before = self.path.read_bytes()
+        for args in [["status"], ["resume"], ["accept"], ["abandon", "x"], ["adopt", "--gate", "a"],
+                     ["start", "T2", "S", "low", "x", "--gate", "a"], ["submit"]]:
+            result = subprocess.run([sys.executable, BASE / "engineering.py", *args], cwd=self.root,
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn("Update /ua", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
+
+    def test_policy(self):
+        self.assertIsNone(self.state()["policy"])
+        self.stage("active")
+        self.assertEqual(self.state()["policy"], "gates")
+        self.cli("abandon", "x")
+        self.start_old("alpha4")
+        self.assertEqual(self.state()["policy"], "legacy")
+
+    def legacy_candidate(self):
+        self.start_old("alpha4")
+        self.commit("updated")
+        self.cli("submit")
+
+    def test_adopt_keeps_evidence_and_enforces_new_gates(self):
+        self.legacy_candidate()
+        self.cli("check", "--label", "a", sys.executable, "-c", "pass")
+        self.cli("review", "developer", self.git("rev-parse", "HEAD"), "x", ok=False)
+        before = self.state()["task"]
+        self.cli("adopt", "--gate", "a", "--gate", "b")
+        status = self.state()
+        self.assertEqual((status["policy"], status["gates"]), ("gates", {"a": "Passed", "b": "NotRun"}))
+        for key in ["sha", "checks", "reviews", "base", "criteria", "roles"]:
+            self.assertEqual(status["task"][key], before[key])
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "b", sys.executable, "-c", "pass")
+        self.cli("accept")
+
+    def test_adopt_on_active_task_and_refusals(self):
+        self.cli("adopt", "--gate", "a", ok=False)  # no task
+        self.start_old("alpha4")
+        for gates in [[], ["a", "a"], [""], [" "], ["a", " b"]]:
+            self.cli("adopt", *[x for g in gates for x in ("--gate", g)], ok=False)
+        self.assertEqual(self.state()["policy"], "legacy")
+        self.cli("adopt", "--gate", "a")
+        before = self.path.read_bytes()
+        self.cli("adopt", "--gate", "b", ok=False)  # declared gates cannot be changed
+        self.assertEqual(self.path.read_bytes(), before)
+        self.git("switch", "-qc", "other")
+        self.cli("adopt", "--gate", "a", ok=False)
+
+    def test_adopt_refuses_done_task(self):
+        self.legacy_candidate()
+        self.cli("check", "--label", "a", sys.executable, "-c", "pass")
+        self.cli("accept")
+        self.cli("adopt", "--gate", "a", ok=False)
 
 
 class PersonalSkill(unittest.TestCase):

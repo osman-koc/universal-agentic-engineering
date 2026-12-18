@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
+FORMAT = 2
+LOCKED = "locked: finish with /ua 6.0.0-alpha.7 or newer, or abandon"
 
 
 def git(*args):
@@ -129,9 +131,10 @@ def isolation():
             continue
         writable += [str(item) for item in files if os.access(item, os.W_OK)][:1]
     level = ("shared" if top == main else
-             "confined" if main and not writable and not unknown else "worktree")
+             "restricted" if main and not writable and not unknown else "worktree")
+    # A diagnostic from permission bits as this process sees them, never an authorization.
     print(json.dumps(dict(worktree=str(top), main_checkout=str(main) if main else None,
-                          level=level, writable_outside=writable), indent=2))
+                          level=level, enforcement="unverified", writable_outside=writable), indent=2))
 
 
 def acquire(lock):
@@ -149,10 +152,33 @@ def interrupted(signum, _frame):
     sys.exit(f"Interrupted by signal {signum}")
 
 
+def load(state):
+    """The task of a flat (older) or wrapped checkpoint. An unknown format is never guessed."""
+    if not state.exists():
+        return {}
+    data = json.loads(state.read_text(encoding="utf8"))
+    if "format" not in data:
+        return data
+    require(data["format"] == FORMAT and isinstance(data.get("task"), dict),
+            f"Checkpoint format {data['format']} is not supported by this /ua (format {FORMAT}). "
+            "Update /ua. The checkpoint was left untouched.")
+    return data["task"]
+
+
 def save(state, task):
+    if "gates" in task:
+        # Older versions see no branch and a stage they cannot act on, so they refuse and
+        # keep the file. A finished task is plain "done", so they may start the next one.
+        task = dict(format=FORMAT, ticket=task["ticket"],
+                    stage="done" if task["stage"] == "done" else LOCKED, task=task)
     temp = state.with_suffix(".tmp")
     temp.write_text(json.dumps(task, indent=2), encoding="utf8")
     os.replace(temp, state)
+
+
+def check_gates(gates):
+    require(gates and all(g and g == g.strip() for g in gates) and len(set(gates)) == len(gates),
+            "Declare each required gate once with --gate LABEL, no blank labels")
 
 
 def main():
@@ -168,6 +194,8 @@ def main():
     start.add_argument("risk", choices=["low", "medium", "high"])
     start.add_argument("criteria")
     start.add_argument("--gate", action="append", default=[], help="Required check label, repeatable")
+    adopt = actions.add_parser("adopt", help="Declare gates for a task started without any")
+    adopt.add_argument("--gate", action="append", default=[], help="Required check label, repeatable")
     check = actions.add_parser("check")
     check.add_argument("--junit", type=Path, help="Fresh JUnit XML report from a trusted suite")
     check.add_argument("--label", required=True, help="Non-sensitive test suite identifier")
@@ -193,13 +221,14 @@ def main():
         signal.signal(signal.SIGTERM, interrupted)
         acquire(lock)
     try:
-        task = json.loads(state.read_text(encoding="utf8")) if state.exists() else {}
+        task = load(state)
         head = git("rev-parse", "HEAD")
         branch = current_branch()
         dirty = is_dirty()
         if reading:
             name, existing = agent_branches(task)
-            print(json.dumps(dict(task=task, branch=branch, head=head, dirty=dirty,
+            policy = None if not task else "gates" if "gates" in task else "legacy"
+            print(json.dumps(dict(task=task, policy=policy, branch=branch, head=head, dirty=dirty,
                                   gates=gate_states(task), agent_branch=name, agent_branches=existing,
                                   writer_active=lock.exists(),
                                   candidate_current=not dirty and head == task.get("sha")
@@ -223,15 +252,19 @@ def main():
             require(subprocess.run(["git", "check-ref-format", f"refs/heads/uaef/{args.ticket}-1"],
                                    capture_output=True).returncode == 0,
                     "Ticket cannot form a valid branch name")
-            require(args.gate and all(g and g == g.strip() for g in args.gate)
-                    and len(set(args.gate)) == len(args.gate),
-                    "Declare each required gate once with --gate LABEL, no blank labels")
+            check_gates(args.gate)
             task = dict(ticket=args.ticket, criteria=args.criteria, branch=branch,
                         base=head, stage="active", risk=args.risk, size=args.size,
                         roles=route(args.size, args.risk), gates=args.gate)
         else:
             require(task.get("branch") == branch, "Missing task or wrong branch")
-            if action == "submit":
+            if action == "adopt":
+                require(task["stage"] in ("active", "review") and "gates" not in task,
+                        "Only an active or review task without declared gates can adopt gates. "
+                        "Declared gates cannot be changed")
+                check_gates(args.gate)
+                task["gates"] = args.gate  # checks, reviews, sha and attempts stay as recorded
+            elif action == "submit":
                 require(task["stage"] == "active" and head != task["base"], "Need a new commit")
                 require(subprocess.call(["git", "merge-base", "--is-ancestor", task["base"], head]) == 0,
                         "Candidate does not contain the task base")
@@ -287,6 +320,9 @@ def main():
                     required = set(task["roles"]) - {"developer", "direct"}
                     require(required <= task["reviews"].keys(), "Missing review")
                     task["stage"] = "done"
+                    if "gates" not in task:
+                        print("Warning: legacy task without declared gates. Only the recorded checks counted.",
+                              file=sys.stderr)
         save(state, task)
         print(task["ticket"], task["stage"], task["roles"])
         if action == "check":

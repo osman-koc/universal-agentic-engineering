@@ -1,3 +1,10 @@
+## 6.0.0-alpha.7
+- Breaking: a task with declared gates is saved in a wrapper (`format` 2) that older versions (alpha.3 to alpha.6) refuse to act on. They leave it untouched, so they can no longer accept it without its gates. A finished task is stored as plain done, so older versions may start the next one. A wrapper with an unknown format makes every command, including status, stop with a message to update /ua. Update /ua again or abandon the task to continue.
+- Breaking: update and rollback print `--confirm VERSION@TOKEN`. The token binds the command, the previewed bundle, the installed bundle and its install time. A plain version, a changed asset, a changed baseline or a token used before is refused with "Not the previewed change. Preview again." The preview now also blocks on local changes. Updating from alpha.6 itself still confirms by version only, because the old updater runs.
+- status and resume print `policy` (`gates`, `legacy` or null). accept of a legacy task warns on stderr. New `adopt --gate LABEL` gives an active or review task without gates declared gates and keeps all its evidence.
+- Rollback preview warns when the older version has a lower checkpoint format.
+- Isolation level `confined` is now `restricted`, and the report has `enforcement: unverified`. It is a diagnostic, never an authorization: one writing agent at a time at every level.
+
 ## 6.0.0-alpha.6
 - `/ua TASK` is the main form. `start` is optional. Command words count only when they are the whole request, so a task may begin with one.
 
