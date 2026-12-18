@@ -287,11 +287,33 @@ class Workflow(unittest.TestCase):
         self.assertEqual(name, "uaef/T1-5")
         self.assert_switch_works(name)
 
-    @unittest.expectedFailure  # defect: a branch named exactly "uaef" blocks every uaef/... name
     def test_agent_branch_with_branch_named_uaef(self):
         self.candidate()
-        self.git("branch", "uaef", self.git("rev-parse", "HEAD"))
-        self.assert_switch_works(self.state()["agent_branch"])
+        head = self.git("rev-parse", "HEAD")
+        self.git("branch", "uaef", head)
+        self.assertIsNone(self.state()["agent_branch"])
+        self.git("branch", "-D", "uaef")
+        self.assertEqual(self.state()["agent_branch"], "uaef/T1-1")
+
+    def test_agent_branch_blocked_by_uaef_in_any_case_and_packed(self):
+        self.candidate()
+        head = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/heads/Uaef", head)
+        self.assertIsNone(self.state()["agent_branch"])
+        self.git("pack-refs", "--all")
+        status = self.state()
+        self.assertIsNone(status["agent_branch"])
+        self.assertEqual(status["agent_branches"], {})
+
+    def test_agent_branch_names_compare_ignoring_case(self):
+        self.cli("start", "t1", "S", "low", "sample", "--gate", "fixture")
+        head = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/heads/uaef/T1-1", head)
+        self.assertEqual(self.state()["agent_branch"], "uaef/t1-2")
+        self.git("pack-refs", "--all")
+        self.assertEqual(self.state()["agent_branch"], "uaef/t1-2")
+        self.git("update-ref", "refs/heads/uaef/T1-2-x", head)
+        self.assertEqual(self.state()["agent_branch"], "uaef/t1-3")
 
     def test_base_version_checkpoints_keep_working(self):
         head = self.git("rev-parse", "HEAD")
@@ -325,7 +347,6 @@ class Workflow(unittest.TestCase):
         self.cli("accept", ok=False)
         self.assertEqual(self.state()["gates"], {"fixture": "Failed"})
 
-    @unittest.expectedFailure  # defect: directory permission alone is reported as confined
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs POSIX permissions")
     def test_isolation_not_confined_while_files_are_writable(self):
         wt = self.root.parent / (self.root.name + "-wt")
@@ -391,6 +412,12 @@ class Workflow(unittest.TestCase):
         self.assertEqual((report["level"], report["writable_outside"]), ("confined", []))
         self.assertEqual(self.isolation(self.root, False)["level"], "shared")
         self.assertEqual(self.isolation(path, True)["level"], "worktree")
+
+    def test_isolation_unreadable_directory_is_not_confined(self):
+        path = self.worktree()
+        with patch.object(Path, "iterdir", side_effect=PermissionError("fixture")):
+            report = self.isolation(path, False)
+        self.assertEqual(report["level"], "worktree")
 
     def test_isolation_without_git_dir_layout(self):
         outer = self.root.parent / (self.root.name + "-separate")

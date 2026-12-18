@@ -194,9 +194,22 @@ The reviewer and security roles are read-only by instruction plus missing edit t
 
 ### Branches and isolation
 
-`status` and `resume` print `agent_branch`, the next unused `uaef/TICKET-N` for the active task (existing branches, `-tests` or suffixed variants and refs of that exact name count as used), and `agent_branches`, the existing `uaef/TICKET-N` and `uaef/TICKET-N-SUFFIX` branches with their SHA (a suffix cannot start with a digit, so ticket T does not list branches of ticket T-1). The main session passes that name to the agent. Agents stop when it exists, and nothing resets, overwrites or deletes a branch. For rework the previous candidate SHA is the base.
+`status` and `resume` print `agent_branch`, the next unused `uaef/TICKET-N` for the active task (existing branches, `-tests` or suffixed variants and refs of that exact name count as used), and `agent_branches`, the existing `uaef/TICKET-N` and `uaef/TICKET-N-SUFFIX` branches with their SHA (a suffix cannot start with a digit, so ticket T does not list branches of ticket T-1). The main session passes that name to the agent. Agents stop when it exists, and nothing resets, overwrites or deletes a branch. For rework the previous candidate SHA is the base. Names are compared ignoring case, because some file systems do. If `agent_branch` is null while a task is active, a branch named exactly `uaef` blocks every `uaef/...` name: rename it. `agent_branches` lists exact-case names only.
 
-`isolation` needs Git 2.31 or newer (`rev-parse --path-format`). `python3 "$CLI" isolation` is a read-only command an agent runs inside its own worktree. It prints JSON with `worktree`, `main_checkout`, `level` and `writable_outside`. It never writes: it asks the operating system with `os.access` whether the main checkout, the common Git `hooks` directory and `config`, and the directory holding this script are writable for the current process. `shared` means the process is in the main checkout. `confined` means none of those paths is writable. Otherwise `worktree`, which is also the answer when it cannot tell (for example a repository without a standard `.git` directory). It is a passive check of OS-level permission as seen by the process. `confined` covers only the listed paths. It says nothing about reads, the network, other agents' worktrees or the rest of the filesystem. The main session treats `worktree` as unenforced isolation and runs one writer at a time.
+`isolation` needs Git 2.31 or newer (`rev-parse --path-format`). `python3 "$CLI" isolation`
+is a read-only command an agent runs inside its own worktree. It prints JSON with `worktree`,
+`main_checkout`, `level` and `writable_outside`. It never writes: it asks the operating
+system with `os.access` whether the current process can write the main checkout, the common
+Git `hooks` directory and `config`, the directory holding this script, and the regular files
+directly inside the main checkout root and inside `hooks` (one level, no recursion, so a
+writable file in a locked directory counts; `writable_outside` lists the first writable
+file per directory). `shared` means the process is in the main checkout. `confined` means
+none of those paths is writable. Otherwise `worktree`, which is also the answer when it
+cannot tell (for example a repository without a standard `.git` directory, or a directory
+that cannot be listed). It is a passive check of OS-level permission as seen by the process.
+`confined` covers only the listed paths. It says nothing about reads, the network, other
+agents' worktrees or the rest of the filesystem. The main session treats `worktree` as
+unenforced isolation and runs one writer at a time.
 
 Claude Code starts agent worktrees from the remote default branch unless `worktree.baseRef` is `head`. The profiles therefore switch to the supplied commit first. Ignored files such as dependencies and local settings are missing in a new worktree.
 

@@ -65,9 +65,10 @@ def simple(text):
     for line in lines[1:lines.index("---", 1)]:
         key, sep, value = line.partition(": ")
         quoted = len(value) > 1 and value[0] in "\"'" and value[-1] == value[0]
-        if (not sep or not KEY.fullmatch(key) or key in found or not value.strip() or value != value.strip()
-                or not line.isprintable() or "---" in line or (value[0] in "&*!|>{?%@`[" or value[0] in "\"'") and not quoted
-                or quoted and key == "tools"):
+        indicator = value[:1] in tuple("&*!|>{?%@`[\"'") and not quoted
+        if (not sep or not KEY.fullmatch(key) or key in found or not value.strip()
+                or value != value.strip() or not line.isprintable() or "---" in line
+                or indicator or quoted and key == "tools"):
             return None
         found[key] = value
     if "tools" in found:

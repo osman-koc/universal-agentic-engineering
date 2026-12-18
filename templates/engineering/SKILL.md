@@ -11,7 +11,8 @@ Delegate implementation to uaef-developer, also for small changes. For size S wi
 risk override its model with a small, inexpensive one such as haiku. Give each agent the
 ticket, base or candidate SHA, scope, criteria and gates. Right before each dispatch read
 agent_branch from status and give it as the branch name (parallel agents get distinct
-suffixes such as -a). For rework pass the previous candidate SHA as the base plus the
+suffixes such as -a). If agent_branch is null during an active task, stop and tell the
+owner. For rework pass the previous candidate SHA as the base plus the
 findings. On resume inspect agent_branches and git worktree list before dispatching again.
 Never delete or reset those branches without the owner. Give each writing agent the full
 command line for isolation (run inside its worktree) and act on its level: shared means

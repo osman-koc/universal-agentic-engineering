@@ -214,20 +214,18 @@ class Updates(unittest.TestCase):
 
     def test_dashes_inside_a_value(self):
         # A reader that ends the frontmatter at the first --- would drop the keys after it.
-        self.edit(self.REVIEWER, "model: sonnet", "model: sonnet")
-        reviewer = self.new["files"][self.REVIEWER]
-        self.new["files"][self.REVIEWER] = reviewer.replace(
-            "description: ", "description: d --- ", 1).replace("tools: Read, Grep, Glob, Bash",
-                                                              "tools: Read, Grep, Glob, Bash, Edit")
-        self.publish()
-        self.assert_unreliable()
-        self.new = copy.deepcopy(self.old)
-        self.new["version"] = "6.0.0"
-        self.new["files"][u.SKILL + "VERSION"] = "6.0.0\n"
-        skill = self.new["files"][u.SKILL + "SKILL.md"]
-        self.new["files"][u.SKILL + "SKILL.md"] = skill.replace("description: ", "description: d --- ", 1)
-        self.publish()
-        self.assert_unreliable()
+        for name, later in [(self.REVIEWER, "tools: "), (u.SKILL + "SKILL.md", "disable-model-invocation: ")]:
+            with self.subTest(name=name):
+                self.new = copy.deepcopy(self.old)
+                self.new["version"] = "6.0.0"
+                self.new["files"][u.SKILL + "VERSION"] = "6.0.0\n"
+                lines = self.new["files"][name].split("\n")
+                at = next(k for k, line in enumerate(lines) if line.startswith("description: "))
+                lines[at] += " ---"
+                self.assertTrue(any(line.startswith(later) for line in lines[at + 1:]))
+                self.new["files"][name] = "\n".join(lines)
+                self.publish()
+                self.assert_unreliable()
 
     def test_old_only_unreliable(self):
         self.new["files"][self.REVIEWER] = self.old["files"][self.REVIEWER]

@@ -91,10 +91,15 @@ def agent_branches(task):
     found = {name[11:]: sha for name, sha in refs.items()
              if name.startswith("refs/heads/") and pattern.fullmatch(name[11:])}
 
+    # Case-insensitive file systems make uaef/T1-1 and uaef/t1-1 the same name.
+    lower = [ref.lower() for ref in refs]
+    if "refs/heads/uaef" in lower:
+        return None, found  # a branch named uaef makes every uaef/... name impossible
+
     def used(name):
-        head = "refs/heads/" + name
-        return any(ref == head or ref.startswith((head + "-", head + "/")) or ref.endswith("/" + name)
-                   for ref in refs)
+        head = "refs/heads/" + name.lower()
+        return any(ref == head or ref.startswith((head + "-", head + "/")) or ref.endswith("/" + name.lower())
+                   for ref in lower)
     number = 1
     while used(f"uaef/{ticket}-{number}"):
         number += 1
@@ -112,7 +117,19 @@ def isolation():
     if top not in (BASE, *BASE.parents):
         paths.append(BASE)
     writable = [str(path) for path in paths if os.access(path, os.W_OK)]
-    level = "shared" if top == main else "confined" if main and not writable else "worktree"
+    unknown = False
+    for directory in ([main] if main else []) + [common / "hooks"]:
+        # One level, files only: a writable file stays writable inside a locked directory.
+        try:
+            files = [item for item in directory.iterdir() if item.is_file()]
+        except FileNotFoundError:
+            continue
+        except OSError:
+            unknown = True
+            continue
+        writable += [str(item) for item in files if os.access(item, os.W_OK)][:1]
+    level = ("shared" if top == main else
+             "confined" if main and not writable and not unknown else "worktree")
     print(json.dumps(dict(worktree=str(top), main_checkout=str(main) if main else None,
                           level=level, writable_outside=writable), indent=2))
 
