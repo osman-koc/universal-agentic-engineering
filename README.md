@@ -277,7 +277,7 @@ python3 "$CLI" review tester "$(git rev-parse HEAD)" "Replace with verified find
 | Any command says the checkpoint is damaged | The file is truncated, empty, has a wrong-shaped field (any field the commands read, such as an unknown stage or a bad gate list) or is not a valid checkpoint. It was left untouched. Inspect it, or move it aside yourself. |
 | `Abandon was interrupted. Run abandon again.` | A crash hit during `abandon`. Run `abandon "reason"` again. The first reason is kept. |
 | `status` shows `policy: legacy` | The task predates gates. Only recorded checks count. Ask the owner for labels and run `adopt --gate LABEL`, or finish it as is. |
-| The updater says it cannot use `ua-state/install-id` | The file is a directory or unreadable. Nothing was changed. Remove it and preview again. |
+| The updater says it cannot use `ua-state/install-id` | The file is not a regular file or unreadable. Nothing was changed. Remove it and preview again. |
 | Writer lock remains after a crash | The message names the process ID. Verify it is gone before removing the lock. |
 
 Run commands with `python3 "$CLI"` from the project root. The latest checkpoint and writer lock live under `$(git rev-parse --absolute-git-dir)/uaef/`. Starting the next task replaces the previous checkpoint. Keep long-term history in your issue tracker.

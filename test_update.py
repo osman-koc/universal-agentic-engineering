@@ -482,6 +482,32 @@ class Updates(unittest.TestCase):
         self.call("update", self.token("update"))
         u.verify(self.root, self.new)
 
+    def test_install_id_that_is_not_a_regular_file_never_blocks(self):
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no named pipes")
+        self.call("update", self.token("update"))  # gives rollback something to preview
+        ident = self.state / "install-id"
+        ident.unlink()
+        os.mkfifo(ident)
+        code = ("import argparse, sys; sys.path.insert(0, sys.argv[1]); import update as u; from pathlib import Path; "
+                "u.run(Path(sys.argv[2]), argparse.Namespace(command='rollback', choice=None, confirm=sys.argv[3] or None))")
+        for confirm in ("", "6.0.0-alpha.7@" + "0" * 32):
+            with self.subTest(confirm=confirm):
+                result = subprocess.run([sys.executable, "-I", "-c", code, str(Path(u.__file__).parent), str(self.root), confirm],
+                                        capture_output=True, text=True, timeout=20)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Remove that file and preview again", result.stderr)
+        u.verify(self.root, self.new)
+        self.assertTrue(ident.is_fifo())
+
+    def test_large_install_id_file_still_works(self):
+        ident = self.state / "install-id"
+        ident.write_bytes(b"a" * 5_000_000)
+        token = self.token("update")
+        self.call("update", token)
+        u.verify(self.root, self.new)
+        self.assertRegex(ident.read_text(), "^[0-9a-f]{32}$")
+
     def test_update_token_does_not_confirm_rollback(self):
         update_hash = self.token("update").split("@")[1]
         time.sleep(0.05)

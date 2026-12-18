@@ -301,8 +301,14 @@ def run(root, args):
         print("Tasks with declared gates saved by this version stay locked in the older version "
               "until you update again or abandon them. Nothing is lost.")
     try:
-        ident = (state / "install-id").read_bytes().hex() if (state / "install-id").exists() else None
-    except OSError:
+        path = state / "install-id"
+        if path.exists():
+            require(path.is_file(), "not a regular file")
+            with path.open("rb") as stream:
+                ident = stream.read(64).hex()  # replace() writes 32 hex characters, so more is noise
+        else:
+            ident = None
+    except (OSError, ValueError):
         raise ValueError(unusable(state / "install-id")) from None
     expected = f"{tag}@" + token(command, package, old, (state / "current.json").stat().st_mtime_ns, ident)
     if not args.confirm:
