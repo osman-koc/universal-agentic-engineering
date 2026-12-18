@@ -35,7 +35,7 @@ def install(root, remove=False):
         u.verify(root, old)
         if remove:
             u.replace(root, old, None)
-            for name in ["previous.json", "channel", "last-stable", "last-beta"]:
+            for name in ["previous.json", "channel", "last-stable", "last-beta", "install-id"]:
                 (state / name).unlink(missing_ok=True)
             print("Removed /ua")
         else:

@@ -677,6 +677,42 @@ class Workflow(unittest.TestCase):
                     self.assertEqual(self.path.read_bytes(), before)
                 self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
 
+    def test_wrong_shaped_fields_are_refused_untouched(self):
+        self.stage("review")
+        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+        task = json.loads(self.path.read_text())["task"]
+        check = task["checks"][0]
+        gone = object()  # the field is missing
+        table = {
+            "gates": [[["a"]], [[1]], [["a", "a"]], [[""]], [[" a"]], [[]], "unit", [None]],
+            "stage": ["bogus", "accepted", None, 3, gone],
+            "ticket": ["", 5, None, gone], "branch": ["", None, 5, gone], "base": ["", None, 5, gone],
+            "roles": ["developer", [1], [["x"]], None, gone],
+            "sha": [5, None, gone],
+            "checks": ["x", None, gone, [1], [{}], [dict(check, suite=5)], [{"suite": "unit"}],
+                       [dict(check, exit="0")], [dict(check, exit=True)], [dict(check, started="no")]],
+            "reviews": [[], None, gone, {"tester": 1}, {"tester": ["x"]}], "attempts": ["x", {}],
+        }
+        for key, values in table.items():
+            for value in values:
+                for wrapped in (True, False):
+                    with self.subTest(key=key, value=value, wrapped=wrapped):
+                        bad = {k: v for k, v in task.items() if k != key}
+                        if value is not gone:
+                            bad[key] = value
+                        data = dict(format=2, ticket="T1", stage=engineering.LOCKED, task=bad) if wrapped else bad
+                        self.path.write_text(json.dumps(data))
+                        before = self.path.read_bytes()
+                        for args in [["status"], ["resume"], ["accept"], ["abandon", "x"]]:
+                            result = self.run_new(*args)
+                            self.assertNotEqual(result.returncode, 0, args)
+                            self.assertIn("damaged", result.stderr)
+                            self.assertNotIn("Traceback", result.stderr)
+                            self.assertEqual(self.path.read_bytes(), before)
+        done = {k: v for k, v in task.items() if k != "sha"}  # a done task needs its evidence too
+        self.path.write_text(json.dumps(dict(done, stage="done")))
+        self.assertIn("damaged", self.run_new("status").stderr)
+
     def test_real_older_checkpoints_load_at_every_stage(self):
         for name, gates in [("alpha4", []), ("alpha6", ["unit"])]:
             with self.subTest(name=name):
@@ -685,6 +721,14 @@ class Workflow(unittest.TestCase):
                 self.commit(name)
                 self.assertEqual(self.old_cli(name, "submit").returncode, 0)
                 self.assertEqual(self.state()["task"]["stage"], "review")
+                self.assertNotEqual(self.old_cli(name, "check", "--label", "unit", "no-such-program").returncode, 0)
+                self.assertEqual(self.run_new("status").returncode, 0)
+                self.assertNotEqual(self.old_cli(name, "check", "--label", "x", sys.executable, "-c", "1/0").returncode, 0)
+                self.assertEqual(self.run_new("status").returncode, 0)
+                self.assertEqual(self.old_cli(name, "rework").returncode, 0)
+                self.assertEqual(self.run_new("status").returncode, 0)
+                self.commit(name + " again")
+                self.assertEqual(self.old_cli(name, "submit").returncode, 0)
                 self.assertEqual(self.old_cli(name, "check", "--label", "unit", sys.executable, "-c", "pass").returncode, 0)
                 self.assertEqual(self.state()["task"]["checks"][0]["exit"], 0)
                 self.assertEqual(self.old_cli(name, "accept").returncode, 0)
@@ -755,7 +799,9 @@ class PersonalSkill(unittest.TestCase):
         self.assertIn("name: ua", (self.skill / "SKILL.md").read_text())
         self.assertEqual(len(list((self.config / "agents").glob("*.md"))), 4)
         (self.config / "CLAUDE.md").write_text("owner")
+        self.assertTrue((self.config / "ua-state/install-id").exists())
         self.installer("--uninstall")
+        self.assertFalse((self.config / "ua-state/install-id").exists())
         self.assertFalse((self.skill / "SKILL.md").exists())
         self.assertEqual((self.config / "CLAUDE.md").read_text(), "owner")
 

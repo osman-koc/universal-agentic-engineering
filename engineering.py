@@ -157,6 +157,29 @@ def locked_stage(task):
     return "done" if task["stage"] == "done" else LOCKED
 
 
+def well_formed(task):
+    """True when every field the commands read has the shape older versions wrote."""
+    text = lambda value: isinstance(value, str) and value
+    strings = lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value)
+    ok = (isinstance(task, dict) and all(text(task.get(key)) for key in ("ticket", "branch", "base"))
+          and task.get("stage") in ("active", "review", "done") and strings(task.get("roles"))
+          and isinstance(task.get("attempts", []), list))
+    if ok and "gates" in task:
+        try:
+            require(strings(task["gates"]), "gates")
+            check_gates(task["gates"])
+        except ValueError:
+            ok = False
+    if ok and task["stage"] != "active":
+        checks, reviews = task.get("checks"), task.get("reviews")
+        ok = (isinstance(task.get("sha"), str) and isinstance(checks, list) and isinstance(reviews, dict)
+              and all(isinstance(c, dict) and isinstance(c.get("suite"), str) and "exit" in c
+                      and (c["exit"] is None or type(c["exit"]) is int)
+                      and isinstance(c.get("started", True), bool) for c in checks)
+              and all(isinstance(k, str) and isinstance(v, str) for k, v in reviews.items()))
+    return ok
+
+
 def load(state):
     """The task of a flat (older) or wrapped checkpoint. A damaged or newer file is never guessed."""
     if not state.exists():
@@ -167,18 +190,16 @@ def load(state):
     except ValueError:
         raise ValueError(damaged) from None
     require(isinstance(data, dict), damaged)
-    text = lambda value: isinstance(value, str) and value
     if "format" not in data:
-        require(isinstance(data.get("ticket"), str) and isinstance(data.get("stage"), str), damaged)
+        require(well_formed(data), damaged)
         return data
     require(not (type(data["format"]) is int and data["format"] > FORMAT),
             f"Checkpoint format {data['format']} is not supported by this /ua (format {FORMAT}). "
             "Update /ua. The checkpoint was left untouched.")
     task = data.get("task")
-    require(type(data["format"]) is int and data["format"] == FORMAT and isinstance(task, dict)
-            and isinstance(task.get("gates"), list) and task["gates"]
-            and text(task.get("ticket")) and text(task.get("stage"))
-            and data.get("ticket") == task["ticket"] and data.get("stage") == locked_stage(task), damaged)
+    require(type(data["format"]) is int and data["format"] == FORMAT and well_formed(task)
+            and "gates" in task and data.get("ticket") == task["ticket"]
+            and data.get("stage") == locked_stage(task), damaged)
     return task
 
 

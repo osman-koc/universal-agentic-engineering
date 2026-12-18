@@ -371,6 +371,47 @@ class Updates(unittest.TestCase):
         u.verify(self.root, self.old)
         self.refused("update", first)  # same bundles as before, but current.json was rewritten twice
 
+    def test_old_token_is_refused_after_update_and_rollback_restore_the_timestamp(self):
+        current, ident = self.state / "current.json", self.state / "install-id"
+        first_id = ident.read_text()
+        stamp = current.stat().st_mtime_ns
+        token = self.token("update")
+        self.call("update", token)
+        second_id = ident.read_text()
+        self.call("rollback", self.token("rollback"))
+        third_id = ident.read_text()
+        self.assertEqual(len({first_id, second_id, third_id}), 3)
+        os.utime(current, ns=(stamp, stamp))  # a coarse clock: the same install time again
+        self.assertEqual(current.stat().st_mtime_ns, stamp)
+        u.verify(self.root, self.old)
+        previous = (self.state / "previous.json").read_bytes()
+        self.refused("update", token)
+        self.assertEqual(ident.read_text(), third_id)
+        self.assertEqual((self.state / "previous.json").read_bytes(), previous)
+        self.call("update", self.token("update"))  # a fresh preview still works
+        u.verify(self.root, self.new)
+
+    def test_preview_does_not_create_or_change_install_id(self):
+        ident = self.state / "install-id"
+        self.assertRegex(ident.read_text(), "^[0-9a-f]{32}$")  # written by the install
+        before = ident.read_text()
+        self.call("update")
+        self.call("version")
+        self.assertEqual(ident.read_text(), before)
+        self.call("update", self.token("update"))
+        before = ident.read_text()
+        self.call("rollback")  # preview only
+        self.assertEqual(ident.read_text(), before)
+        ident.unlink()
+        self.call("rollback")
+        self.assertFalse(ident.exists())
+
+    def test_missing_install_id_counts_as_null(self):
+        (self.state / "install-id").unlink()
+        token = self.token("update")
+        (self.state / "install-id").write_text("x" * 32)
+        self.refused("update", token)
+
     def test_update_token_does_not_confirm_rollback(self):
         update_hash = self.token("update").split("@")[1]
         time.sleep(0.05)
@@ -380,7 +421,7 @@ class Updates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Not the previewed change"):
             self.call("rollback", self.old["version"] + "@" + update_hash)
         u.verify(self.root, self.new)
-        self.assertNotEqual(u.token("update", self.new, self.old, 1), u.token("rollback", self.new, self.old, 1))
+        self.assertNotEqual(u.token("update", self.new, self.old, 1, None), u.token("rollback", self.new, self.old, 1, None))
 
     def test_local_modification_after_preview(self):
         token = self.token("update")

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import signal
 import sys
 import tempfile
@@ -212,6 +213,8 @@ def replace(root, old, new):
     else:
         for name in FILES:
             require(not safe(root, name).exists(), f"Conflict: {name}")
+    # A fresh install ID first, so a token from before this attempt can never match again.
+    write(state / "install-id", secrets.token_hex(16))
     previous = state / "previous.json"
     prior = previous.read_bytes() if previous.exists() else None
     try:
@@ -232,9 +235,9 @@ def replace(root, old, new):
         raise
 
 
-def token(command, new, old, stamp):
-    """Identifies one exact change: command, target bundle, installed bundle and its install time."""
-    blob = json.dumps([command, new, old, stamp], sort_keys=True).encode()
+def token(command, new, old, stamp, ident):
+    """Identifies one exact change: command, target bundle, installed bundle, its install time and install ID."""
+    blob = json.dumps([command, new, old, stamp, ident], sort_keys=True).encode()
     return hashlib.sha256(blob).hexdigest()[:32]
 
 
@@ -290,7 +293,8 @@ def run(root, args):
     if command == "rollback" and format_of(package) < format_of(old):
         print("Tasks with declared gates saved by this version stay locked in the older version "
               "until you update again or abandon them. Nothing is lost.")
-    expected = f"{tag}@" + token(command, package, old, (state / "current.json").stat().st_mtime_ns)
+    ident = (state / "install-id").read_text() if (state / "install-id").exists() else None
+    expected = f"{tag}@" + token(command, package, old, (state / "current.json").stat().st_mtime_ns, ident)
     if not args.confirm:
         print("Confirm with exactly: --confirm " + expected)
         print("Preview only. Replaces personal skill and four agents. Project files stay unchanged.")
