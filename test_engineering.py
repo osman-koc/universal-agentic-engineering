@@ -713,6 +713,24 @@ class Workflow(unittest.TestCase):
         self.path.write_text(json.dumps(dict(done, stage="done")))
         self.assertIn("damaged", self.run_new("status").stderr)
 
+    def test_malformed_gate_lists_are_refused_untouched(self):
+        self.stage("review")
+        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+        task = json.loads(self.path.read_text())["task"]
+        for gates in ([], ["a", "a"], [""], [" a"], ["a "], ["a", ""]):
+            for wrapped in (True, False):
+                with self.subTest(gates=gates, wrapped=wrapped):
+                    bad = dict(task, gates=gates)
+                    data = dict(format=2, ticket="T1", stage=engineering.LOCKED, task=bad) if wrapped else bad
+                    self.path.write_text(json.dumps(data))
+                    before = self.path.read_bytes()
+                    for args in [["status"], ["resume"], ["accept"], ["abandon", "x"]]:
+                        result = self.run_new(*args)
+                        self.assertNotEqual(result.returncode, 0, args)
+                        self.assertIn("damaged", result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(self.path.read_bytes(), before)
+
     def test_real_older_checkpoints_load_at_every_stage(self):
         for name, gates in [("alpha4", []), ("alpha6", ["unit"])]:
             with self.subTest(name=name):

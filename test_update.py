@@ -412,6 +412,58 @@ class Updates(unittest.TestCase):
         (self.state / "install-id").write_text("x" * 32)
         self.refused("update", token)
 
+    def test_every_attempt_replaces_the_install_id_before_any_other_file(self):
+        ident = self.state / "install-id"
+        real = u.write
+        for name, attempt in [
+                ("update", lambda: u.replace(self.root, self.old, self.new)),
+                ("rollback", lambda: u.replace(self.root, self.new, self.old)),
+                ("uninstall", lambda: install.install(self.root, remove=True))]:
+            with self.subTest(name=name):
+                before, writes = ident.read_text(), []
+                def spy(path, data):
+                    writes.append(path.name)
+                    real(path, data)
+                with patch.object(u, "write", side_effect=spy):
+                    attempt()
+                self.assertEqual(writes[0], "install-id")
+                self.assertEqual(writes.count("install-id"), 1)
+                if name != "uninstall":
+                    self.assertNotEqual(ident.read_text(), before)
+        self.assertFalse(ident.exists())  # the uninstall removed it
+
+    def test_failed_attempt_still_replaces_the_install_id_and_restores_files(self):
+        ident = self.state / "install-id"
+        before, token = ident.read_text(), self.token("update")
+        real, calls = u.apply, []
+        def flaky(root, files):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("fixture")
+            real(root, files)
+        with patch.object(u, "apply", side_effect=flaky), self.assertRaises(OSError):
+            self.call("update", token)
+        u.verify(self.root, self.old)
+        self.assertNotEqual(ident.read_text(), before)
+        self.refused("update", token)
+
+    def test_unusable_install_id_stops_before_any_change(self):
+        ident = self.state / "install-id"
+        good, token = ident.read_bytes(), self.token("update")
+        ident.write_bytes(b"\xff\xfe\x00\x80")
+        for confirm in (None, token, "6.0.0@" + "0" * 32):
+            with self.subTest(confirm=confirm), self.assertRaises(ValueError):
+                self.call("update", confirm)
+            u.verify(self.root, self.old)
+            self.assertEqual(ident.read_bytes(), b"\xff\xfe\x00\x80")
+        self.assertFalse((self.state / "previous.json").exists())
+        ident.unlink()
+        missing = self.token("update")
+        ident.write_bytes(b"")  # empty is not the same as missing, and no earlier token fits it
+        self.refused("update", token)
+        self.refused("update", missing)
+        self.assertEqual(ident.read_bytes(), b"")
+
     def test_update_token_does_not_confirm_rollback(self):
         update_hash = self.token("update").split("@")[1]
         time.sleep(0.05)
