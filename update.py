@@ -25,7 +25,7 @@ def require(ok, reason):
 
 
 def version(tag):
-    match = re.fullmatch(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.(0|[1-9]\d*))?", tag)
+    match = re.fullmatch(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.(0|[1-9]\d*))?", tag, re.ASCII)
     require(match, "Unsupported version")
     a, b, c, phase, n = match.groups()
     return (int(a), int(b), int(c), ("alpha", "beta", "rc", None).index(phase), int(n or 0))
@@ -239,7 +239,7 @@ def token(command, new, old, stamp):
 
 
 def format_of(bundle):
-    found = re.search(r"^FORMAT = (\d+)$", bundle["files"][SKILL + "engineering.py"], re.M)
+    found = re.search(r"^FORMAT = ([0-9]+)$", bundle["files"][SKILL + "engineering.py"], re.M)
     return int(found.group(1)) if found else 0
 
 

@@ -421,3 +421,12 @@ class Updates(unittest.TestCase):
         self.assertIn("nothing is lost".capitalize(), preview)
         self.call("rollback", self.token("rollback"))
         u.verify(self.root, self.old)
+
+    def test_versions_accept_ascii_digits_only(self):
+        for tag in ["v6.0.0-alpha.1\u0667", "6.0.0-alpha.\u0667", "\u0666.0.0", "6.\u0660.0", "6.0.0-alpha.1\n"]:
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                u.version(tag)
+        self.assertEqual(u.version("v6.0.0-alpha.7"), (6, 0, 0, 0, 7))
+        bundle = copy.deepcopy(self.old)
+        bundle["files"][u.SKILL + "engineering.py"] = "FORMAT = \u0662\n"
+        self.assertEqual(u.format_of(bundle), 0)

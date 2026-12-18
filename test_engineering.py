@@ -642,6 +642,96 @@ class Workflow(unittest.TestCase):
         self.cli("accept")
         self.cli("adopt", "--gate", "a", ok=False)
 
+    def run_new(self, *args):
+        return subprocess.run([sys.executable, BASE / "engineering.py", *args], cwd=self.root,
+                              text=True, capture_output=True)
+
+    def test_damaged_checkpoints_are_refused_untouched(self):
+        self.stage("review")
+        good = json.loads(self.path.read_text())
+
+        def variant(change):
+            data = json.loads(json.dumps(good))
+            change(data)
+            return json.dumps(data)
+        cases = ["", "{", "[]", "null", "7", '"x"', b"\xff\xfe".decode("latin1"),
+                 variant(lambda d: d.update(format=2.0)), variant(lambda d: d.update(format=True)),
+                 variant(lambda d: d.update(format="2")), variant(lambda d: d.update(format=1)),
+                 variant(lambda d: d.update(task={})), variant(lambda d: d.pop("task")),
+                 variant(lambda d: d["task"].pop("gates")), variant(lambda d: d["task"].update(gates=[])),
+                 variant(lambda d: d["task"].update(gates="unit")),
+                 variant(lambda d: d.update(ticket="T9")), variant(lambda d: d.update(ticket="")),
+                 variant(lambda d: d.update(stage="review")), variant(lambda d: d.update(stage="done")),
+                 variant(lambda d: d["task"].update(stage="")), variant(lambda d: d["task"].update(stage=3)),
+                 json.dumps({"ticket": "T1"}), json.dumps({"stage": "active", "ticket": 5})]
+        for text in cases:
+            with self.subTest(text=text[:60]):
+                self.path.write_bytes(text.encode("latin1"))
+                before = self.path.read_bytes()
+                for args in [["status"], ["resume"], ["accept"], ["abandon", "x"]]:
+                    result = self.run_new(*args)
+                    self.assertNotEqual(result.returncode, 0, args)
+                    self.assertIn("damaged", result.stderr)
+                    self.assertIn("checkpoint.json", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(self.path.read_bytes(), before)
+                self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
+
+    def test_real_older_checkpoints_load_at_every_stage(self):
+        for name, gates in [("alpha4", []), ("alpha6", ["unit"])]:
+            with self.subTest(name=name):
+                self.start_old(name, gates=gates)
+                self.assertEqual(self.state()["task"]["stage"], "active")
+                self.commit(name)
+                self.assertEqual(self.old_cli(name, "submit").returncode, 0)
+                self.assertEqual(self.state()["task"]["stage"], "review")
+                self.assertEqual(self.old_cli(name, "check", "--label", "unit", sys.executable, "-c", "pass").returncode, 0)
+                self.assertEqual(self.state()["task"]["checks"][0]["exit"], 0)
+                self.assertEqual(self.old_cli(name, "accept").returncode, 0)
+                self.assertEqual(self.state()["task"]["stage"], "done")
+                self.assertEqual(self.state()["task"]["ticket"], "T1")
+                self.assertEqual(self.run_new("status").returncode, 0)
+                self.commit("next")
+
+    def test_wrapper_with_float_or_bool_format_is_not_accepted_as_two(self):
+        self.stage("active")
+        data = json.loads(self.path.read_text())
+        for value in (2.0, True):
+            data["format"] = value
+            self.path.write_text(json.dumps(data))
+            self.assertNotEqual(self.run_new("status").returncode, 0)
+
+    def test_interrupted_abandon(self):
+        for gated in (True, False):
+            with self.subTest(gated=gated):
+                if gated:
+                    self.stage("review")
+                else:
+                    self.start_old("alpha4")
+                    self.commit("updated")
+                    self.assertEqual(self.old_cli("alpha4", "submit").returncode, 0)
+                    self.cli("check", "--label", "a", sys.executable, "-c", "pass")
+                data = json.loads(self.path.read_text())
+                (data["task"] if gated else data)["abandoned"] = "first reason"  # crash before the move
+                self.path.write_text(json.dumps(data))
+                before = self.path.read_bytes()
+                sha = self.git("rev-parse", "HEAD")
+                for args in [["accept"], ["rework"], ["submit"], ["adopt", "--gate", "z"], ["review", "tester", sha, "e"],
+                             ["check", "--label", "a", sys.executable, "-c", "pass"],
+                             ["start", "T2", "S", "low", "x", "--gate", "a"]]:
+                    result = self.run_new(*args)
+                    self.assertNotEqual(result.returncode, 0, args)
+                    self.assertIn("Abandon was interrupted. Run abandon again.", result.stderr)
+                    self.assertEqual(self.path.read_bytes(), before)
+                self.assertEqual(self.run_new("status").returncode, 0)
+                self.assertEqual(self.run_new("resume").returncode, 0)
+                self.cli("abandon", "second reason")
+                self.assertFalse(self.path.exists())
+                saved = json.loads(sorted((self.root / ".git/uaef").glob("abandoned-T1-*.json"),
+                                          key=lambda p: p.stat().st_mtime_ns)[-1].read_text())
+                self.assertEqual((saved["task"] if gated else saved)["abandoned"], "first reason")
+                self.git("reset", "-q", "--hard", "HEAD~1")
+
 
 class PersonalSkill(unittest.TestCase):
     def setUp(self):

@@ -80,7 +80,7 @@ the installed bundle and the modification time of `current.json`. The confirmed 
 it from what it just downloaded or read and installs that same object. A replaced asset, a
 different installed baseline, the other command, a plain version, or a token from before an
 install or rollback (each rewrites `current.json`) stops with "Not the previewed change.
-Preview again." and changes nothing. No approval is stored. Local changes to installed files
+Preview again." and changes nothing. The token proves that the change is the previewed one, not that the owner approved it. No approval is stored. Local changes to installed files
 block both the preview and the confirmed run. The updater checks the GitHub asset SHA-256,
 fixed file list, bundle format and local files before replacement. Integrity comes
 from the digest GitHub reports for the release asset, not from an independent signature.
@@ -271,7 +271,9 @@ python3 "$CLI" review tester "$(git rev-parse HEAD)" "Replace with verified find
 | A branch or stale agent worktree exists | Use the `agent_branch` name from `status`. Inspect `agent_branches` and `git worktree list`. Never delete or reset them without the owner. |
 | Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence stays listed under `attempts` and no longer counts. |
 | Wrong scope or risk, or task dropped | Run `abandon "reason"`, then `start` again. The old record moves to `abandoned-TICKET-TIME.json`. |
-| An older version says "Missing task or wrong branch" | A task with declared gates saved by alpha.7 is locked against older versions on purpose. Update `/ua` again, or `abandon` it (evidence moves to `abandoned-TICKET-TIME.json`). |
+| An older version says "Missing task or wrong branch" | A task with declared gates saved by alpha.7 is locked against older versions on purpose. Update `/ua` again, or `abandon` it (alpha.3 has no abandon command, so update instead; evidence moves to `abandoned-TICKET-TIME.json`). |
+| Any command says the checkpoint is damaged | The file is truncated, empty or not a valid checkpoint. It was left untouched. Inspect it, or move it aside yourself. |
+| `Abandon was interrupted. Run abandon again.` | A crash hit during `abandon`. Run `abandon "reason"` again. The first reason is kept. |
 | `status` shows `policy: legacy` | The task predates gates. Only recorded checks count. Ask the owner for labels and run `adopt --gate LABEL`, or finish it as is. |
 | Writer lock remains after a crash | The message names the process ID. Verify it is gone before removing the lock. |
 

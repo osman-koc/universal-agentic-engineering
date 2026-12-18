@@ -152,25 +152,41 @@ def interrupted(signum, _frame):
     sys.exit(f"Interrupted by signal {signum}")
 
 
+def locked_stage(task):
+    """The stage older versions see: plain done, so they may start the next task, else the lock text."""
+    return "done" if task["stage"] == "done" else LOCKED
+
+
 def load(state):
-    """The task of a flat (older) or wrapped checkpoint. An unknown format is never guessed."""
+    """The task of a flat (older) or wrapped checkpoint. A damaged or newer file is never guessed."""
     if not state.exists():
         return {}
-    data = json.loads(state.read_text(encoding="utf8"))
+    damaged = f"The checkpoint {state} is damaged. The owner must inspect it or move it aside. Nothing was changed."
+    try:
+        data = json.loads(state.read_text(encoding="utf8"))
+    except ValueError:
+        raise ValueError(damaged) from None
+    require(isinstance(data, dict), damaged)
+    text = lambda value: isinstance(value, str) and value
     if "format" not in data:
+        require(isinstance(data.get("ticket"), str) and isinstance(data.get("stage"), str), damaged)
         return data
-    require(data["format"] == FORMAT and isinstance(data.get("task"), dict),
+    require(not (type(data["format"]) is int and data["format"] > FORMAT),
             f"Checkpoint format {data['format']} is not supported by this /ua (format {FORMAT}). "
             "Update /ua. The checkpoint was left untouched.")
-    return data["task"]
+    task = data.get("task")
+    require(type(data["format"]) is int and data["format"] == FORMAT and isinstance(task, dict)
+            and isinstance(task.get("gates"), list) and task["gates"]
+            and text(task.get("ticket")) and text(task.get("stage"))
+            and data.get("ticket") == task["ticket"] and data.get("stage") == locked_stage(task), damaged)
+    return task
 
 
 def save(state, task):
     if "gates" in task:
         # Older versions see no branch and a stage they cannot act on, so they refuse and
-        # keep the file. A finished task is plain "done", so they may start the next one.
-        task = dict(format=FORMAT, ticket=task["ticket"],
-                    stage="done" if task["stage"] == "done" else LOCKED, task=task)
+        # keep the file.
+        task = dict(format=FORMAT, ticket=task["ticket"], stage=locked_stage(task), task=task)
     temp = state.with_suffix(".tmp")
     temp.write_text(json.dumps(task, indent=2), encoding="utf8")
     os.replace(temp, state)
@@ -234,11 +250,13 @@ def main():
                                   candidate_current=not dirty and head == task.get("sha")
                                   and branch == task.get("branch")), indent=2))
             return
+        require(action == "abandon" or "abandoned" not in task,
+                "Abandon was interrupted. Run abandon again.")
         if action == "abandon":
             require(task and task["stage"] != "done", "No active task")
             require(args.reason.strip(), "Provide a reason")
             # Moved aside, so older versions can also start the next task.
-            save(state, dict(task, abandoned=args.reason))
+            save(state, dict(task, abandoned=task.get("abandoned", args.reason)))
             os.replace(state, directory / f"abandoned-{task['ticket']}-{time.time_ns()}.json")
             print(task["ticket"], "abandoned")
             return
