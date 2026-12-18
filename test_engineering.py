@@ -330,12 +330,16 @@ class Workflow(unittest.TestCase):
     def test_isolation_not_confined_while_files_are_writable(self):
         wt = self.root.parent / (self.root.name + "-wt")
         self.git("worktree", "add", "-q", str(wt), "-b", "agent")
-        locked = [self.root, self.root / ".git" / "hooks", self.root / ".git" / "config"]
+        tool = self.root.parent / (self.root.name + "-tool")
+        tool.mkdir()
+        shutil.copy(BASE / "engineering.py", tool)
+        locked = [self.root, self.root / ".git" / "hooks", self.root / ".git" / "config", tool]
         modes = {p: p.stat().st_mode for p in locked}
         for p in locked:
             p.chmod(modes[p] & ~0o222)
         try:
-            level = json.loads(self.cli("isolation", cwd=wt))["level"]
+            level = json.loads(subprocess.check_output(
+                [sys.executable, tool / "engineering.py", "isolation"], cwd=wt, text=True))["level"]
             writable = os.access(self.root / "sample", os.W_OK)
         finally:
             for p in locked:

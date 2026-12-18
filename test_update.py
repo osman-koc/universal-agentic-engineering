@@ -272,12 +272,10 @@ class Updates(unittest.TestCase):
         self.assertTrue(self.disclosure(lambda t: t.replace("model:", "permissionMode: bypassPermissions\nmodel:", 1)))
         self.assertFalse(self.disclosure(lambda t: t.replace(line, line.replace(", Bash", ""), 1)))
 
-    @unittest.expectedFailure  # defect: CRLF frontmatter in both bundles is not parsed at all
     def test_disclosure_with_crlf_in_both_bundles(self):
         crlf = lambda text: text.replace("\n", "\r\n")
         self.assertTrue(self.disclosure(lambda t: t.replace("Bash", "Bash, WebFetch", 1), old=crlf))
 
-    @unittest.expectedFailure  # defect: an emptied tools value is not flagged
     def test_disclosure_with_emptied_tools(self):
         line = next(x for x in self.old["files"][u.ROLES[3]].split("\n") if x.startswith("tools:"))
         self.assertTrue(self.disclosure(lambda t: t.replace(line, "tools:", 1)))
