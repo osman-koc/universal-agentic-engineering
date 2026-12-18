@@ -94,3 +94,15 @@ class Updates(unittest.TestCase):
         with patch.object(u, "write", side_effect=fail), self.assertRaises(OSError):
             self.call("update", "6.0.0")
         u.verify(self.root, self.old)
+
+    def test_interrupt_restores(self):
+        self.new["files"][u.ROLES[0]] += "changed"
+        real = u.write
+        def stop(path, data):
+            if path.name == "VERSION" and data == "6.0.0\n":
+                raise KeyboardInterrupt
+            real(path, data)
+        with patch.object(u, "write", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            u.replace(self.root, self.old, self.new)
+        u.verify(self.root, self.old)
+        self.assertFalse((self.state / "previous.json").exists())

@@ -60,7 +60,7 @@ def install(root, remove=False):
         for path in legacy:
             path.unlink()
         u.replace(root, None, package)
-    except Exception:
+    except BaseException:
         for path, data in legacy.items():
             path.write_bytes(data)
         raise

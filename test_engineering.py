@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from engineering import BASE, route
@@ -98,15 +100,8 @@ class Workflow(unittest.TestCase):
         self.git("switch", "-qc", "alternate")
         self.cli("accept", ok=False)
 
-    def test_guard(self):
-        for tool, expected in [("Read", 0), ("Bash", 2), ("Edit", 2), ("Other", 2)]:
-            event = dict(hook_event_name="PreToolUse", agent_id="worker", tool_name=tool)
-            p = subprocess.run([sys.executable, BASE / "guard.py"], input=json.dumps(event),
-                               text=True, capture_output=True)
-            self.assertEqual(p.returncode, expected)
-
     def test_routes(self):
-        self.assertEqual(route("S", "low"), ["direct"])
+        self.assertEqual(route("S", "low"), ["developer"])
         self.assertIn("reviewer", route("M", "low"))
         self.assertIn("tester", route("L", "low"))
         self.assertIn("security", route("S", "high"))
@@ -136,6 +131,63 @@ class Workflow(unittest.TestCase):
     def test_hidden_error(self):
         self.candidate()
         self.junit("<testsuite><testcase><failure/></testcase></testsuite>", False)
+
+    def state(self):
+        return json.loads(self.cli("status"))
+
+    def test_rework_keeps_failed_evidence(self):
+        self.candidate()
+        self.check(4)
+        self.cli("rework")
+        self.cli("submit")
+        task = self.state()["task"]
+        self.assertEqual(task["checks"], [])
+        self.assertEqual(task["attempts"][0]["checks"][0]["exit"], 4)
+        self.cli("accept", ok=False)
+
+    def test_abandon(self):
+        self.cli("abandon", "nothing to drop", ok=False)
+        self.candidate()
+        self.cli("abandon", "wrong risk")
+        self.assertEqual(self.state()["task"], {})
+        saved = json.loads(next((self.root / ".git/uaef").glob("abandoned-T1-*.json")).read_text())
+        self.assertEqual(saved["abandoned"], "wrong risk")
+        self.cli("start", "T1", "S", "high", "again")
+
+    def test_separator_and_unknown_command(self):
+        self.candidate()
+        self.cli("check", "--label", "typo", "no-such-command-uaef", ok=False)
+        self.assertEqual(self.state()["task"]["checks"], [])
+        self.cli("check", "--label", "fixture", "--", sys.executable, "-c", "pass")
+        self.cli("accept")
+
+    def test_detached(self):
+        self.git("checkout", "-q", "--detach")
+        self.assertIsNone(self.state()["branch"])
+        self.cli("start", "T1", "S", "low", "sample", ok=False)
+
+    def test_agent_worktree_is_not_dirty(self):
+        self.git("worktree", "add", "-q", ".claude/worktrees/agent-1", "-b", "agent-1")
+        self.assertFalse(self.state()["dirty"])
+        (self.root / ".claude/other").touch()
+        self.assertTrue(self.state()["dirty"])
+
+    @unittest.skipIf(sys.platform == "win32", "Windows ends the process without a signal")
+    def test_terminated_check(self):
+        self.candidate()
+        started = self.root / ".git" / "started"
+        code = f"import pathlib, time; pathlib.Path({str(started)!r}).touch(); time.sleep(60)"
+        process = subprocess.Popen([sys.executable, BASE / "engineering.py", "check", "--label", "slow",
+                                    sys.executable, "-c", code], cwd=self.root, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 20
+        while not started.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(self.state()["writer_active"])
+        self.cli("rework", ok=False)
+        process.send_signal(signal.SIGTERM)
+        self.assertNotEqual(process.wait(20), 0)
+        self.assertFalse(self.state()["writer_active"])
+        self.cli("accept", ok=False)
 
 
 class PersonalSkill(unittest.TestCase):

@@ -3,8 +3,10 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -24,7 +26,7 @@ def route(size, risk):
     if risk == "high":
         return ["developer", "tester", "security"]
     if size == "S" and risk == "low":
-        return ["direct"]
+        return ["developer"]
     if size == "L" or risk == "medium":
         return ["developer", "tester"]
     return ["developer", "reviewer"]
@@ -53,6 +55,33 @@ def install(root):
             print("Preserved, check manually", rel)
 
 
+def current_branch():
+    """Branch name, or None on a detached HEAD."""
+    result = subprocess.run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+                            text=True, capture_output=True)
+    return result.stdout.strip() or None
+
+
+def is_dirty():
+    """Uncommitted work, ignoring the worktrees Claude Code creates for agents."""
+    return bool(git("status", "--porcelain", "--", ".", ":(exclude).claude/worktrees"))
+
+
+def acquire(lock):
+    try:
+        with lock.open("x", encoding="utf8") as stream:
+            stream.write(str(os.getpid()))
+    except FileExistsError:
+        owner = lock.read_text(encoding="utf8") or "unknown"
+        raise ValueError(f"Another command holds the writer lock (PID {owner}). "
+                         f"If that process is gone, remove {lock}") from None
+
+
+def interrupted(signum, _frame):
+    # Raising lets subprocess.run stop the check and main release the lock.
+    sys.exit(f"Interrupted by signal {signum}")
+
+
 def save(state, task):
     temp = state.with_suffix(".tmp")
     temp.write_text(json.dumps(task, indent=2), encoding="utf8")
@@ -64,6 +93,8 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     for command in ["setup", "status", "resume", "submit", "rework", "accept"]:
         actions.add_parser(command)
+    abandon = actions.add_parser("abandon")
+    abandon.add_argument("reason")
     start = actions.add_parser("start")
     start.add_argument("ticket")
     start.add_argument("size", choices=["S", "M", "L"])
@@ -87,20 +118,34 @@ def main():
     directory.mkdir(exist_ok=True)
     state = directory / "checkpoint.json"
     lock = directory / "writer.lock"
-    lock.touch(exist_ok=False)
+    reading = action in ("status", "resume")
+    if not reading:
+        signal.signal(signal.SIGTERM, interrupted)
+        acquire(lock)
     try:
         task = json.loads(state.read_text(encoding="utf8")) if state.exists() else {}
         head = git("rev-parse", "HEAD")
-        branch = git("symbolic-ref", "--short", "HEAD")
-        dirty = bool(git("status", "--porcelain"))
-        if action in ("status", "resume"):
+        branch = current_branch()
+        dirty = is_dirty()
+        if reading:
             print(json.dumps(dict(task=task, branch=branch, head=head, dirty=dirty,
+                                  writer_active=lock.exists(),
                                   candidate_current=not dirty and head == task.get("sha")
                                   and branch == task.get("branch")), indent=2))
             return
+        if action == "abandon":
+            require(task and task["stage"] != "done", "No active task")
+            require(args.reason.strip(), "Provide a reason")
+            # Moved aside, so older versions can also start the next task.
+            save(state, dict(task, abandoned=args.reason))
+            os.replace(state, directory / f"abandoned-{task['ticket']}-{time.time_ns()}.json")
+            print(task["ticket"], "abandoned")
+            return
+        require(branch, "Detached HEAD. Switch to a branch first")
         require(not dirty, "Commit or preserve changes first")
         if action == "start":
-            require(not task or task["stage"] == "done", "Task already active")
+            require(not task or task["stage"] == "done",
+                    "Task already active. Finish it or use abandon")
             require(re.fullmatch(r"[A-Za-z0-9._-]+", args.ticket) and args.criteria.strip(),
                     "Provide a ticket ID and acceptance criteria")
             task = dict(ticket=args.ticket, criteria=args.criteria, branch=branch,
@@ -110,26 +155,36 @@ def main():
             require(task.get("branch") == branch, "Missing task or wrong branch")
             if action == "submit":
                 require(task["stage"] == "active" and head != task["base"], "Need a new commit")
-                git("merge-base", "--is-ancestor", task["base"], head)
+                require(subprocess.call(["git", "merge-base", "--is-ancestor", task["base"], head]) == 0,
+                        "Candidate does not contain the task base")
                 task.update(stage="review", sha=head, reviews={}, checks=[])
             elif action == "rework":
                 require(task["stage"] == "review", "No candidate")
+                # Keep the rejected evidence visible. It never counts toward acceptance.
+                task.setdefault("attempts", []).append(
+                    {key: task.pop(key) for key in ["sha", "checks", "reviews"]})
                 task.update(stage="active")
-                for key in ["checks", "reviews", "sha"]:
-                    del task[key]
             else:
                 require(task["stage"] == "review" and task["sha"] == head, "Stale or missing candidate")
                 if action == "check":
+                    if args.argv[:1] == ["--"]:
+                        args.argv = args.argv[1:]
                     require(args.argv, "Provide a trusted local check command")
                     if args.junit:
                         require(not os.path.lexists(args.junit), "Use a new report path")
                     entry = dict(suite=args.label, exit=None)
                     task["checks"].append(entry)
                     save(state, task)
-                    result = subprocess.run(args.argv)
+                    try:
+                        result = subprocess.run(args.argv)
+                    except OSError:
+                        # Nothing ran, so a mistyped command is no evidence either way.
+                        task["checks"].pop()
+                        save(state, task)
+                        raise
                     require(head == git("rev-parse", "HEAD")
-                            and branch == git("symbolic-ref", "--short", "HEAD")
-                            and not git("status", "--porcelain"), "Checkout changed")
+                            and branch == current_branch()
+                            and not is_dirty(), "Checkout changed")
                     if args.junit and result.returncode == 0:
                         report = ET.parse(args.junit).getroot()
                         cases = list(report.iter("testcase"))
@@ -153,10 +208,11 @@ def main():
         print(task["ticket"], task["stage"], task["roles"])
         if action == "check":
             require(result.returncode == 0 and head == git("rev-parse", "HEAD")
-                    and branch == git("symbolic-ref", "--short", "HEAD")
-                    and not git("status", "--porcelain"), "Check failed or checkout changed")
+                    and branch == current_branch()
+                    and not is_dirty(), "Check failed or checkout changed")
     finally:
-        lock.unlink()
+        if not reading:
+            lock.unlink()
 
 
 if __name__ == "__main__":

@@ -30,15 +30,20 @@ Do not install project templates, change global settings or grant permissions.
   state. If no baseline exists, explain how to establish one. Preserve dirty work.
   Clarify ambiguous scope. Choose a ticket, size S/M/L, risk low/medium/high and
   testable criteria. Run start with those four safely quoted arguments.
-  If a task exists, reconcile it before starting another.
-  Implement within approved scope. Use uaef-developer for read-only patch proposals
-  when helpful. The main session applies changes. After an authorized local commit,
-  submit, then run check --label NAME PROGRAM ARG... for each required gate.
+  If a task exists, reconcile it before starting another. Use abandon REASON only when
+  the owner drops the task or its scope or risk was wrong.
+  Delegate implementation to uaef-developer, also for small changes. For size S with low
+  risk override its model with a small, inexpensive one such as haiku. Give each agent the
+  ticket, base or candidate SHA, scope, criteria and gates. Read the resulting diff yourself,
+  then integrate the candidate commit into the task branch after authorization.
+  Implement directly only when isolated agents are unavailable.
+  Submit the integrated commit, then run check --label NAME PROGRAM ARG... for each required gate.
+  Run long checks in the background. status stays readable meanwhile.
   Inspect actual results and counts. Request independent reviews from the required
   uaef-tester, uaef-reviewer or uaef-security roles on the submitted SHA.
   Record only genuine passing evidence with review ROLE SHA SUMMARY. If required
   verification is unavailable, report the blocker. For defects use rework, fix,
-  resubmit and repeat. Inspect the final diff and status before accept.
+  resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
   Report the verified commit, checks and limitations. Keep changes local.
 
 User request: $ARGUMENTS

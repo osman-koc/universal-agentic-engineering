@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import sys
 import tempfile
 import time
@@ -144,7 +145,7 @@ def replace(root, old, new):
             save(state / "current.json", new)
         else:
             (state / "current.json").unlink()
-    except Exception:
+    except BaseException:  # an interrupt must not leave a half-installed bundle
         apply(root, old["files"] if old else None)
         if prior is None:
             previous.unlink(missing_ok=True)
@@ -207,7 +208,12 @@ def locked(root, operation):
     state = safe(root, "ua-state")
     state.mkdir(parents=True, exist_ok=True)
     lock = state / "writer.lock"
-    lock.touch(exist_ok=False)
+    try:
+        with lock.open("x", encoding="utf8") as stream:
+            stream.write(str(os.getpid()))
+    except FileExistsError:
+        raise ValueError(f"Another /ua maintenance command is running. If not, remove {lock}") from None
+    signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(f"Interrupted by signal {signum}"))
     try:
         operation()
     finally:

@@ -8,8 +8,10 @@ privileged changes or changes to approved requirements. Keep secrets out of evid
 The main session owns task state, integration and acceptance. Record criteria before
 editing. Classify scope and risk separately. Treat authorization, payments, private
 data, destructive migrations and trust boundaries as high risk. Escalate uncertainty.
-Work sequentially. Delegate writing only inside independently verified isolation.
+Integrate one candidate at a time. Delegate writing only inside independently verified
+isolation. Parallel writers need separate worktrees and disjoint files.
 Never give workers production access. Check repository root, branch and base SHA.
+After three failed attempts at the same issue, stop, reassess the cause and tell the owner.
 
 Review the final diff. Prove regressions with a failing test on a disposable baseline
 when practical. Verify test selection, counts and exit codes. Zero matched tests,

@@ -4,7 +4,7 @@
 
 UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.3** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.4** · Python 3.10+ · Git · Standard library only
 
 [Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations)
 
@@ -30,7 +30,7 @@ On Windows use `python -I install.py`. Open Claude Code in a project and look fo
 ```
 
 The skill is invoked explicitly. It bundles the CLI and shared rules under
-`~/.claude/skills/ua/` and installs four read-only profiles in `~/.claude/agents/`.
+`~/.claude/skills/ua/` and installs four agent profiles in `~/.claude/agents/`.
 The installer honors CLAUDE_CONFIG_DIR. No project setup or CLI path is required.
 Tasks need a Git repository with a baseline commit. Each worktree keeps its own state.
 
@@ -125,7 +125,7 @@ python3 "$CLI" status
 python3 "$CLI" accept
 ```
 
-The final line should print `DOC-1 done ['direct']`. To see the stale-commit check, repeat the demo in a fresh directory and commit another change before running `accept`.
+The final line should print `DOC-1 done ['developer']`. To see the stale-commit check, repeat the demo in a fresh directory and commit another change before running `accept`.
 
 <details>
 <summary>PowerShell setup for an existing project</summary>
@@ -152,19 +152,29 @@ From the root of a trusted Git project, run `python3 "$CLI" setup` with the abso
 | [AGENTS.md](templates/AGENTS.md) | Approval boundaries, evidence and acceptance rules |
 | [CLAUDE.md](templates/CLAUDE.md) | Imports the shared project rules |
 | [.claude/skills/engineering/SKILL.md](templates/engineering/SKILL.md) | Guides the main session through the CLI |
-| [.claude/agents/](templates/agents/) | Read-only developer, reviewer, tester and security profiles |
+| [.claude/agents/](templates/agents/) | Developer, tester, reviewer and security profiles |
 
 Open a fresh Claude Code session in the target project. Give it the trusted CLI path and a concrete outcome. For example:
 
 > Use /engineering with the CLI at /absolute/path/to/engineering.py. Fix the typo in the quickstart heading. Show the diff and verify the corrected heading. Keep the change local.
 
-The main session applies changes and runs commands. The developer profile proposes patches. Review profiles can inspect files and supplied evidence. Arrange a separate authorized environment when independent execution is required.
+### Agent roles
+
+The main session plans, integrates and accepts. Each agent works in its own Git worktree.
+
+| Profile | Model | Access |
+| --- | --- | --- |
+| Developer | Sonnet, or a small model such as Haiku for S + low | Writes and tests on its own branch |
+| Tester | Sonnet | Runs the candidate, writes test code only |
+| Reviewer, Security | Sonnet | Inspects and scans, has no edit tools |
+
+Claude Code starts agent worktrees from the remote default branch unless `worktree.baseRef` is `head`. The profiles therefore switch to the supplied commit first. Ignored files such as dependencies and local settings are missing in a new worktree.
 
 ## Review rules
 
 | Size | Low risk | Medium risk | High risk |
 | --- | --- | --- | --- |
-| S | Direct | Tester | Tester + Security |
+| S | Developer only | Tester | Tester + Security |
 | M | Reviewer | Tester | Tester + Security |
 | L | Tester | Tester | Tester + Security |
 
@@ -193,17 +203,19 @@ python3 "$CLI" review tester "$(git rev-parse HEAD)" "Replace with verified find
 | --- | --- |
 | Session interrupted | Run `resume` and compare the checkpoint with the branch, HEAD and working tree. |
 | A check failed | Run `rework`, fix the issue, commit, then `submit` and repeat the checks and reviews. |
-| Candidate changed | Use `rework` and resubmit the integrated commit. Earlier attestations are cleared. |
-| Writer lock remains after a crash | Verify no CLI process is active before removing the stale lock. |
+| Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence stays listed under `attempts` and no longer counts. |
+| Wrong scope or risk, or task dropped | Run `abandon "reason"`, then `start` again. The old record moves to `abandoned-TICKET-TIME.json`. |
+| Writer lock remains after a crash | The message names the process ID. Verify it is gone before removing the lock. |
 
 Run commands with `python3 "$CLI"` from the project root. The latest checkpoint and writer lock live under `$(git rev-parse --absolute-git-dir)/uaef/`. Starting the next task replaces the previous checkpoint. Keep long-term history in your issue tracker.
 
 ## Limitations
 
-- **One active task per worktree.** Use one integration checkout. Scheduling, parallel writers, merges and deployments remain manual.
+- **One active task per worktree.** Use one integration checkout. The CLI does not schedule agents, merge or deploy.
 - **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review summary. Keep secrets out of criteria, commands and evidence.
-- **Optional hook.** [guard.py](guard.py) filters Claude Code PreToolUse events carrying agent_id or agent_type. It permits Read, Grep and Glob for those events. Unmarked calls pass through. Setup leaves hooks untouched. Test a catch-all command hook in a disposable project before use. The filter provides no filesystem confinement or OS sandbox.
-- **Platform validation.** The CLI test suite covers disposable Git repositories and synthetic hook events. Live Claude Code behavior requires separate verification.
+- **Worktrees are not a sandbox.** Claude Code keeps file tools inside an agent's worktree, but a shell command can still write elsewhere. Use OS sandboxing or your own PreToolUse hook when agents must be confined. Setup leaves hooks untouched.
+- **Command-rewriting hooks.** In auto mode, a hook that rewrites a shell command can leave the call without a permission verdict. The agent profiles treat that as a refusal, stop and report it. Try your hook setup in a disposable repository first.
+- **Platform validation.** The CLI test suite covers disposable Git repositories. Live Claude Code behavior requires separate verification.
 
 ## Development
 
