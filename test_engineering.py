@@ -144,7 +144,7 @@ class PersonalSkill(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.config = self.root / "Claude Config"
-        self.skill = self.config / "skills/uae"
+        self.skill = self.config / "skills/ua"
 
     def installer(self, *args, ok=True):
         import os
@@ -157,7 +157,7 @@ class PersonalSkill(unittest.TestCase):
     def test_install_twice_and_remove(self):
         self.installer()
         self.assertIn("Installed 0", self.installer())
-        self.assertIn("name: uae", (self.skill / "SKILL.md").read_text())
+        self.assertIn("name: ua", (self.skill / "SKILL.md").read_text())
         self.assertEqual(len(list((self.config / "agents").glob("*.md"))), 4)
         (self.config / "CLAUDE.md").write_text("owner")
         self.installer("--uninstall")

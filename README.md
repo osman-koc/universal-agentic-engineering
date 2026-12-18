@@ -4,11 +4,11 @@
 
 UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.2** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.3** · Python 3.10+ · Git · Standard library only
 
-[Install /uae](#install-uae) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations)
+[Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations)
 
-## Install /uae
+## Install /ua
 
 Install once for your local Claude Code user. Run these commands in a trusted directory.
 If you already have the latest toolkit checkout, run just the last command from its root.
@@ -20,28 +20,75 @@ python3 -I install.py
 ```
 
 On Windows use `python -I install.py`. Open Claude Code in a project and look for
-`uae` under `/skills`. Try one of these requests:
+`ua` under `/skills`. Try one of these requests:
 
 ```text
-/uae
-/uae start Fix the typo in the quickstart and verify the heading
-/uae status
-/uae resume
+/ua
+/ua start Fix the typo in the quickstart and verify the heading
+/ua status
+/ua resume
 ```
 
 The skill is invoked explicitly. It bundles the CLI and shared rules under
-`~/.claude/skills/uae/` and installs four read-only profiles in `~/.claude/agents/`.
+`~/.claude/skills/ua/` and installs four read-only profiles in `~/.claude/agents/`.
 The installer honors CLAUDE_CONFIG_DIR. No project setup or CLI path is required.
 Tasks need a Git repository with a baseline commit. Each worktree keeps its own state.
 
-Existing settings, hooks and CLAUDE.md stay untouched. A personal /uae can take
+Existing settings, hooks and CLAUDE.md stay untouched. A personal /ua can take
 precedence over a project skill of the same name. Check for naming conflicts first.
 [Claude Code skills](https://code.claude.com/docs/en/skills) · [Subagents](https://code.claude.com/docs/en/sub-agents)
 
-Run `python3 -I install.py --uninstall` from the same version to remove matching
-bundle files. Back up any pre-existing identical files first, as those also match.
-The installer refuses differing files. To upgrade, uninstall with the old checkout
-before installing the new version. Project checkpoints remain intact.
+## Updates and rollback
+
+**Coming from alpha.2?** Run `git pull --ff-only` in a clean toolkit checkout
+(or clone again), then `python3 -I install.py` once. Stock /uae files migrate
+to /ua. Changed files block the migration. Back up customizations before reconciling.
+Restart Claude Code. No project checkout or checkpoint needs rewriting.
+
+| Command | Behavior |
+| --- | --- |
+| `/ua version` | Show installed version and channel |
+| `/ua channel beta` | Include alpha, beta, RC and stable builds |
+| `/ua channel stable` | Follow stable releases only (default, no automatic downgrade) |
+| `/ua check-update` | Query public GitHub Releases immediately |
+| `/ua update` | Preview the upgrade and ask for confirmation |
+| `/ua rollback` | Preview restoration of the previous local bundle |
+| `/ua changelog` | Read installed release notes |
+
+The original clone can be deleted. The personal skill requests a check on normal
+invocations, throttled to once per 24 hours per channel. Set `UA_NO_UPDATE_CHECK=1`
+to disable background queries. GitHub receives a public release API request with
+no project contents. Offline checks are best effort. Alpha users should choose
+beta to follow prereleases. The project-only /engineering workflow stays separate.
+
+For manual operation outside Claude Code, run the installed script:
+
+```bash
+UPDATER="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/ua/update.py"
+python3 -I "$UPDATER" version
+python3 -I "$UPDATER" update
+# After reviewing the target, substitute the exact version printed above.
+python3 -I "$UPDATER" update --confirm X.Y.Z
+```
+
+Close other sessions during changes. The updater checks the GitHub asset SHA-256,
+fixed file list, checkpoint format and local files before replacement. It trusts
+the repository and GitHub API. There is no independent signing key. Bundle state
+and one previous version live in `~/.claude/ua-state/`. Rollback covers managed
+files only and swaps the two versions. Format 1 checkpoints stay in place.
+Other formats require manual migration. File replacement is atomic per file,
+not across the bundle. After a hard interruption preserve ua-state and inspect
+the files before clearing a stale writer.lock. Reopen Claude Code after changes.
+
+To uninstall, run `python3 -I install.py --uninstall` from a toolkit checkout.
+This also removes the local rollback copy. It preserves project checkpoints.
+
+### Publishing
+
+Update VERSION and CHANGELOG.md. On master the Tests workflow publishes ua.json
+through GitHub Releases after the test matrix succeeds. Prereleases use
+`X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N`. Existing releases are skipped.
+A maintainer can also run the workflow manually on master.
 
 ## How it works
 
@@ -96,7 +143,7 @@ git status --short
 
 ## Project setup
 
-Optional alternative for teams that want to commit /engineering to a repository. Skip this section when using the personal /uae skill.
+Optional alternative for teams that want to commit /engineering to a repository. Skip this section when using the personal /ua skill.
 
 From the root of a trusted Git project, run `python3 "$CLI" setup` with the absolute path to this checkout's script. Review and commit the new files before starting a task. Setup preserves existing files. Merge any missing guidance manually.
 
