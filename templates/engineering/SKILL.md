@@ -14,9 +14,11 @@ agent_branch from status and give it as the branch name (parallel agents get dis
 suffixes such as -a). For rework pass the previous candidate SHA as the base plus the
 findings. On resume inspect agent_branches and git worktree list before dispatching again.
 Never delete or reset those branches without the owner. Give each writing agent the full
-command line for isolation (run inside its worktree) and act on its level: shared means stop; worktree means one writer at a time and
-tell the owner isolation is not enforced; confined allows parallel writers on disjoint files.
-After agents finish run status and require candidate_current true. Read the resulting diff yourself,
+command line for isolation (run inside its worktree) and act on its level: shared means
+stop; worktree means one writer at a time and tell the owner isolation is not enforced;
+confined allows parallel writers on disjoint files. After review agents finish, run
+status and require candidate_current true. After a developer finishes, require that HEAD,
+branch and dirty of the main checkout are unchanged. Read the resulting diff yourself,
 then integrate the candidate commit into the task branch after authorization.
 Implement directly only when isolated agents are unavailable.
 Use abandon REASON only when the owner drops the task or its scope or risk was wrong.

@@ -31,8 +31,9 @@ Do not install project templates, change global settings or grant permissions.
 - start followed by a task, or a natural-language request: inspect Git and existing
   state. If no baseline exists, explain how to establish one. Preserve dirty work.
   Clarify ambiguous scope. Choose a ticket, size S/M/L, risk low/medium/high and
-  testable criteria. Run start with those four safely quoted arguments plus one --gate LABEL for every
-  required check. Declare all gates now. There is no command to remove or waive one.
+  testable criteria. Run start with those four safely quoted arguments plus one
+  --gate LABEL for every required check. Declare all gates now. There is no command to
+  remove or waive one.
   If a task exists, reconcile it before starting another. Use abandon REASON only when
   the owner drops the task or its scope or risk was wrong.
   Delegate implementation to uaef-developer, also for small changes. For size S with low
@@ -42,10 +43,13 @@ Do not install project templates, change global settings or grant permissions.
   suffixes such as -a). For rework pass the previous candidate SHA as the base plus the
   findings. On resume inspect agent_branches and git worktree list before dispatching again.
   Never delete or reset those branches without the owner. Give each writing agent the full
-  command line for isolation (same engineering.py, run inside its worktree) and act on its level: shared means stop; worktree means one writer at a
-  time and tell the owner isolation is not enforced; confined allows parallel writers on
-  disjoint files. After agents finish run status and require candidate_current true.
-  Read the resulting diff yourself, then integrate the candidate commit into the task branch after authorization.
+  command line for isolation (same engineering.py, run inside its worktree) and act on
+  its level: shared means stop; worktree means one writer at a time and tell the owner
+  isolation is not enforced; confined allows parallel writers on disjoint files. After
+  review agents finish, run status and require candidate_current true. After a developer
+  finishes, require that HEAD, branch and dirty of the main checkout are unchanged.
+  Read the resulting diff yourself, then integrate the candidate commit into the task
+  branch after authorization.
   Implement directly only when isolated agents are unavailable.
   Submit the integrated commit, then run check --label NAME PROGRAM ARG... for each required gate.
   Run long checks in the background. status stays readable meanwhile.

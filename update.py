@@ -75,7 +75,7 @@ def disclose(old, new):
             continue
         before, after = front(old["files"][name]), front(new["files"][name])
         out = []
-        for key in before.keys() | after.keys():
+        for key in sorted(before.keys() | after.keys()):
             if before.get(key) == after.get(key):
                 continue
             if key == "tools" and key in before and key in after:

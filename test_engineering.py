@@ -311,9 +311,9 @@ class Workflow(unittest.TestCase):
         self.addCleanup(lambda: shutil.rmtree(outer, ignore_errors=True))
         subprocess.check_call(["git", "init", "-q", "--separate-git-dir", str(outer / "store"),
                                str(outer / "work")])
-        report = json.loads(self.cli("isolation", cwd=outer / "work"))
+        report = self.isolation(outer / "work", False)
         self.assertIsNone(report["main_checkout"])
-        self.assertIn(report["level"], ("worktree", "confined"))
+        self.assertEqual(report["level"], "worktree")
 
     def test_detached(self):
         self.git("checkout", "-q", "--detach")

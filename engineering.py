@@ -112,7 +112,7 @@ def isolation():
     if top not in (BASE, *BASE.parents):
         paths.append(BASE)
     writable = [str(path) for path in paths if os.access(path, os.W_OK)]
-    level = "shared" if top == main else "worktree" if writable else "confined"
+    level = "shared" if top == main else "confined" if main and not writable else "worktree"
     print(json.dumps(dict(worktree=str(top), main_checkout=str(main) if main else None,
                           level=level, writable_outside=writable), indent=2))
 
