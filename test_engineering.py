@@ -136,3 +136,51 @@ class Workflow(unittest.TestCase):
     def test_hidden_error(self):
         self.candidate()
         self.junit("<testsuite><testcase><failure/></testcase></testsuite>", False)
+
+
+class PersonalSkill(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.config = self.root / "Claude Config"
+        self.skill = self.config / "skills/uae"
+
+    def installer(self, *args, ok=True):
+        import os
+        result = subprocess.run([sys.executable, BASE / "install.py", *args],
+                                env=dict(os.environ, CLAUDE_CONFIG_DIR=str(self.config)),
+                                cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        return result.stdout
+
+    def test_install_twice_and_remove(self):
+        self.installer()
+        self.assertIn("Installed 0", self.installer())
+        self.assertIn("name: uae", (self.skill / "SKILL.md").read_text())
+        self.assertEqual(len(list((self.config / "agents").glob("*.md"))), 4)
+        (self.config / "CLAUDE.md").write_text("owner")
+        self.installer("--uninstall")
+        self.assertFalse((self.skill / "SKILL.md").exists())
+        self.assertEqual((self.config / "CLAUDE.md").read_text(), "owner")
+
+    def test_conflict_before_writes(self):
+        self.skill.mkdir(parents=True)
+        (self.skill / "SKILL.md").write_text("custom")
+        self.installer(ok=False)
+        self.assertFalse((self.skill / "engineering.py").exists())
+
+    def test_two_projects(self):
+        self.installer()
+        cli = [sys.executable, "-I", self.skill / "engineering.py"]
+        for name in ["first", "second"]:
+            repo = self.root / name
+            repo.mkdir()
+            for args in [["init", "-q"], ["-c", "user.name=Demo", "-c",
+                         "user.email=demo@example.invalid", "commit", "--allow-empty", "-qm", "base"]]:
+                subprocess.check_call(["git", *args], cwd=repo)
+            subprocess.check_output(cli + ["start", name, "S", "low", "sample"], cwd=repo)
+            self.assertFalse((repo / ".claude").exists())
+        for name in ["first", "second"]:
+            status = json.loads(subprocess.check_output(cli + ["status"], cwd=self.root / name))
+            self.assertEqual(status["task"]["ticket"], name)

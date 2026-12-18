@@ -4,9 +4,44 @@
 
 UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.1** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.2** · Python 3.10+ · Git · Standard library only
 
-[Try it locally](#try-it-locally) · [Claude Code](#use-with-claude-code) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations)
+[Install /uae](#install-uae) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations)
+
+## Install /uae
+
+Install once for your local Claude Code user. Run these commands in a trusted directory.
+If you already have the latest toolkit checkout, run just the last command from its root.
+
+```bash
+git clone https://github.com/osman-koc/universal-agentic-engineering.git
+cd universal-agentic-engineering
+python3 -I install.py
+```
+
+On Windows use `python -I install.py`. Open Claude Code in a project and look for
+`uae` under `/skills`. Try one of these requests:
+
+```text
+/uae
+/uae start Fix the typo in the quickstart and verify the heading
+/uae status
+/uae resume
+```
+
+The skill is invoked explicitly. It bundles the CLI and shared rules under
+`~/.claude/skills/uae/` and installs four read-only profiles in `~/.claude/agents/`.
+The installer honors CLAUDE_CONFIG_DIR. No project setup or CLI path is required.
+Tasks need a Git repository with a baseline commit. Each worktree keeps its own state.
+
+Existing settings, hooks and CLAUDE.md stay untouched. A personal /uae can take
+precedence over a project skill of the same name. Check for naming conflicts first.
+[Claude Code skills](https://code.claude.com/docs/en/skills) · [Subagents](https://code.claude.com/docs/en/sub-agents)
+
+Run `python3 -I install.py --uninstall` from the same version to remove matching
+bundle files. Back up any pre-existing identical files first, as those also match.
+The installer refuses differing files. To upgrade, uninstall with the old checkout
+before installing the new version. Project checkpoints remain intact.
 
 ## How it works
 
@@ -59,7 +94,9 @@ git status --short
 
 </details>
 
-## Use with Claude Code
+## Project setup
+
+Optional alternative for teams that want to commit /engineering to a repository. Skip this section when using the personal /uae skill.
 
 From the root of a trusted Git project, run `python3 "$CLI" setup` with the absolute path to this checkout's script. Review and commit the new files before starting a task. Setup preserves existing files. Merge any missing guidance manually.
 
