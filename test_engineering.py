@@ -889,7 +889,7 @@ class SkillMode(unittest.TestCase):
         start = flat.index("keeps /ua on for the rest of the chat")
         end = flat.index("Handle maintenance BEFORE")
         self.assertLess(start, end)
-        self.assertIn("later messages follow the mode paragraph", flat[:start])
+        self.assertIn("Later messages follow the mode paragraph", flat[:start])
         mode = flat[start:end]
         for rule in [
                 "The mode grants no approval.",
@@ -898,6 +898,7 @@ class SkillMode(unittest.TestCase):
                 "If you asked about nothing, or about several things, ask",
                 "rollback and stop run only when the owner types them with /ua.",
                 "status, resume and help work without it.",
+                "Without the prefix a maintenance word is ordinary conversation",
                 'An unprefixed "stop" pauses the current work: the mode stays on and the task is kept.',
                 "Never abandon the task, change the checkpoint or delete branches.",
                 "Start no further task steps.",
