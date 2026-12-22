@@ -1,6 +1,7 @@
 ## 6.0.0-alpha.9
 - The developer, tester, reviewer and security profiles set `effort` explicitly (medium for developer and tester, high for reviewer and security), so it no longer depends on the environment default. `CLAUDE_CODE_EFFORT_LEVEL` still overrides it. The update preview shows the new effort lines as PERMISSIONS CHANGE; this is a frontmatter change, not a permission grant.
 - README: the agent roles table has an Effort column, and a short note explains the setting and the Sonnet 5.6 and Claude Code 2.1.354 requirement.
+- /ua stays on for the rest of the chat: later messages need no prefix until `/ua stop` or a new chat. It is an instruction in the skill, not enforcement, and nothing is saved. The new `stop` command keeps an active task. The update preview shows the changed `argument-hint` as PERMISSIONS CHANGE; this is not a permission grant.
 
 ## 6.0.0-alpha.8
 - A checkpoint with a wrong-shaped field (every field the commands read: unknown stage, bad gate list, ticket with other characters, bad `sha`, `checks` or `reviews`, or one missing in review and done) is now refused as damaged by every command, status included, and left untouched. Before, it loaded and failed later with a traceback. Every checkpoint written by alpha.3 to alpha.7 still loads.

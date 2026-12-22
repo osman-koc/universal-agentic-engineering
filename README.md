@@ -27,10 +27,17 @@ On Windows use `python -I install.py`. Open Claude Code in a project and look fo
 /ua Fix the typo in the quickstart and verify the heading
 /ua status
 /ua resume
+/ua stop
 ```
 
 Write the task right after `/ua`. Words such as `status` or `update` are commands only when
 they stand alone, so `/ua update the login page` is a task. `/ua start TASK` still works.
+
+After a task, `status`, `resume` or a bare `/ua`, the mode stays on for that chat: your later
+messages are handled under /ua without the prefix, until you type `/ua stop` or open a new
+chat. Maintenance commands still need the prefix. The mode grants no approval, and
+`/ua stop` leaves an active task in place for `/ua resume`. This is an instruction the model
+follows, not enforcement. If it loses track in a very long chat, type `/ua` again.
 
 The skill is invoked explicitly. It bundles the CLI and shared rules under
 `~/.claude/skills/ua/` and installs four agent profiles in `~/.claude/agents/`.

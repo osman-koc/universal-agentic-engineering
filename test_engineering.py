@@ -878,6 +878,18 @@ class PersonalSkill(unittest.TestCase):
             self.assertEqual(status["task"]["ticket"], name)
 
 
+class SkillMode(unittest.TestCase):
+    def test_stop_and_chat_mode_are_declared(self):
+        text = (BASE / "skills/ua/SKILL.md").read_text()
+        hint = next(line for line in text.split("\n") if line.startswith("argument-hint:"))
+        self.assertIn("stop", [part.strip(' []"') for part in hint.split(":", 1)[1].split("|")])
+        flat = " ".join(text.split())
+        commands = flat[flat.index("only when they are the whole request:"):flat.index("help.")]
+        self.assertIn(", stop,", commands)
+        self.assertLess(flat.index("keeps /ua on for the rest of the chat"),
+                        flat.index("Handle maintenance BEFORE"))
+
+
 class AgentEffort(unittest.TestCase):
     def test_profiles_set_exact_effort(self):
         expected = {"uaef-developer.md": "medium", "uaef-tester.md": "medium",
