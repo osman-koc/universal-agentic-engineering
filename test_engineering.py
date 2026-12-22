@@ -897,7 +897,7 @@ class SkillMode(unittest.TestCase):
                 "A short yes approves only the one action you last asked about.",
                 "If you asked about nothing, or about several things, ask",
                 "rollback and stop run only when the owner types them with /ua.",
-                "status, resume and help work without it.",
+                "status, resume and help, as the whole message, work without it.",
                 "Without the prefix a maintenance word is ordinary conversation",
                 'An unprefixed "stop" pauses the current work: the mode stays on and the task is kept.',
                 "Never abandon the task, change the checkpoint or delete branches.",
@@ -912,7 +912,7 @@ class SkillMode(unittest.TestCase):
                 "answer questions directly, and start a new task only when it is one.",
                 "A plain reply confirming an update or rollback you just previewed still counts",
                 "say that /ua is off, and mention an active task and that /ua resume continues it.",
-                "types /ua resume or /ua with a task.",
+                "until the owner resumes (/ua resume, or resume while /ua is on) or types /ua with a task.",
                 "help do not turn it off either."]:
             with self.subTest(rule=rule):
                 self.assertIn(rule, mode)

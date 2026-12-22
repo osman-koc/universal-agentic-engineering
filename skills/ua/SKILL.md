@@ -23,16 +23,16 @@ when it is one. "User request" at the end is only the request this invocation ca
   about nothing, or about several things, ask what it approves.
 - version, changelog, check-update, channel, channel stable, channel beta, update,
   rollback and stop run only when the owner types them with /ua. Without the prefix a
-  maintenance word is ordinary conversation: ask if unclear. status, resume and help work
-  without it. A plain reply confirming an update or rollback you just previewed still
-  counts as that confirmation.
+  maintenance word is ordinary conversation: ask if unclear. status, resume and help, as
+  the whole message, work without it. A plain reply confirming an update or rollback you
+  just previewed still counts as that confirmation.
 - An unprefixed "stop" pauses the current work: the mode stays on and the task is kept.
 - /ua stop: say that /ua is off, and mention an active task and that /ua resume continues
   it. Start no further task steps. If an agent or check is still running, say so. When it
   finishes, only report its result: do not integrate, record or dispatch until the owner
-  types /ua resume or /ua with a task. Never abandon the task, change the checkpoint or
-  delete branches. Later messages are then ordinary until the owner types /ua with a task,
-  status, resume or nothing.
+  resumes (/ua resume, or resume while /ua is on) or types /ua with a task. Never abandon
+  the task, change the checkpoint or delete branches. Later messages are then ordinary
+  until the owner types /ua with a task, status, resume or nothing.
 - Maintenance commands, help and stop do not turn the mode on. Maintenance commands and
   help do not turn it off either.
 
