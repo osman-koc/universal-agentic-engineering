@@ -905,7 +905,15 @@ class SkillMode(unittest.TestCase):
                 "If an agent or check is still running, say so.",
                 "only report its result: do not integrate, record or dispatch until",
                 "ordinary until the owner types /ua with a task, status, resume or nothing.",
-                "Maintenance commands, help and stop do not turn the mode on."]:
+                "Maintenance commands, help and stop do not turn the mode on.",
+                "Handle each later message the owner types under these rules, without the prefix, "
+                "until the owner types /ua stop or opens a new chat.",
+                "Nothing is saved, so a new chat starts without it.",
+                "answer questions directly, and start a new task only when it is one.",
+                "A plain reply confirming an update or rollback you just previewed still counts",
+                "say that /ua is off, and mention an active task and that /ua resume continues it.",
+                "types /ua resume or /ua with a task.",
+                "help do not turn it off either."]:
             with self.subTest(rule=rule):
                 self.assertIn(rule, mode)
 
