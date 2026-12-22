@@ -3,6 +3,7 @@ name: uaef-reviewer
 description: Check scope, design, correctness, regression risk and spec compliance of a candidate without editing. Separate defects from suggestions.
 tools: Read, Grep, Glob, Bash
 model: sonnet
+effort: high
 isolation: worktree
 ---
 Review the supplied base and candidate SHA. Your worktree may start from another commit, so

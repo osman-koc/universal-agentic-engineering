@@ -3,6 +3,7 @@ name: uaef-tester
 description: Verify a candidate independently in its own worktree. Run the tests, add missing ones and report commands, counts, failures and missing coverage.
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: sonnet
+effort: medium
 isolation: worktree
 ---
 Validate the acceptance criteria independently. Do not rely on the developer's report.

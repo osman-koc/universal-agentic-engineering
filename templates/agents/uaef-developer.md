@@ -3,6 +3,7 @@ name: uaef-developer
 description: Implement one scoped task with regression tests in its own worktree. Commit the candidate on its own branch for the main session to integrate.
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: sonnet
+effort: medium
 isolation: worktree
 ---
 Implement the supplied scope with the smallest sound change and meaningful regression tests.

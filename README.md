@@ -4,7 +4,7 @@
 
 UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.8** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.9** · Python 3.10+ · Git · Standard library only
 
 [Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations) · [Roadmap](#roadmap)
 
@@ -200,13 +200,15 @@ Open a fresh Claude Code session in the target project. Give it the trusted CLI 
 
 The main session plans, integrates and accepts. Each agent works in its own Git worktree.
 
-| Profile | Model | Access |
-| --- | --- | --- |
-| Developer | Sonnet, or a small model such as Haiku for S + low | Writes and tests on its own branch |
-| Tester | Sonnet | Runs the candidate, writes test code only |
-| Reviewer, Security | Sonnet | Inspects and scans, has no edit tools |
+| Profile | Model | Effort | Access |
+| --- | --- | --- | --- |
+| Developer | Sonnet, or a small model such as Haiku for S + low | medium | Writes and tests on its own branch |
+| Tester | Sonnet | medium | Runs the candidate, writes test code only |
+| Reviewer, Security | Sonnet | high | Inspects and scans, has no edit tools |
 
 The reviewer and security roles are read-only by instruction plus missing edit tools. They have Bash, so this is not enforcement. Only one writing agent runs at a time, whatever the isolation level.
+
+The profiles set `effort` explicitly, so it does not depend on the environment default. It stays the same when the developer runs on a smaller model. The environment variable `CLAUDE_CODE_EFFORT_LEVEL` overrides it. `sonnet` is an alias for the current Sonnet, which on the Anthropic API is Sonnet 5.6 at the time of writing. Sonnet 5.6 and Opus 5.6 need Claude Code 2.1.354 or later (`claude update`). See [model configuration](https://code.claude.com/docs/en/model-config).
 
 ### Branches and isolation
 

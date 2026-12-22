@@ -876,3 +876,12 @@ class PersonalSkill(unittest.TestCase):
         for name in ["first", "second"]:
             status = json.loads(subprocess.check_output(cli + ["status"], cwd=self.root / name))
             self.assertEqual(status["task"]["ticket"], name)
+
+
+class AgentEffort(unittest.TestCase):
+    def test_profiles_set_exact_effort(self):
+        expected = {"uaef-developer.md": "medium", "uaef-tester.md": "medium",
+                    "uaef-reviewer.md": "high", "uaef-security.md": "high"}
+        for name, effort in expected.items():
+            lines = (BASE / "templates/agents" / name).read_text().split("\n")
+            self.assertEqual(lines[4:6], ["model: sonnet", f"effort: {effort}"], name)

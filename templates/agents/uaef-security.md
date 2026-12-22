@@ -3,6 +3,7 @@ name: uaef-security
 description: Inspect changed trust boundaries, access checks, data exposure and dependency risk without editing. Report evidence, severity and remediation.
 tools: Read, Grep, Glob, Bash
 model: sonnet
+effort: high
 isolation: worktree
 ---
 Review the supplied base and candidate SHA. Your worktree may start from another commit, so
