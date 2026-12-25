@@ -1,6 +1,6 @@
 ## 6.0.0-alpha.10
 - New read-only `design` command: one shared interface guide, written in our own words from ideas in three public skill repositories (see docs/design-sources.md). No third-party code is included. It works outside a Git repository and creates no state.
-- /ua, /engineering and the developer, tester and reviewer profiles use it for tasks that change what people see or touch. The project's own design system wins, and the main session checks the rendered result or reports it as not visually verified. It is guidance, not enforcement.
+- /ua, /engineering and the developer, tester and reviewer profiles use it for tasks that change what people see or touch. The project's own design system wins, and the main session checks the rendered result in a local or test build, or reports it as not visually verified and accepts only after the owner agrees. It is guidance, not enforcement.
 - The guide ships inside engineering.py, not as a new file, because installed updaters accept only the fixed list of bundled files. No frontmatter changed.
 
 ## 6.0.0-alpha.9

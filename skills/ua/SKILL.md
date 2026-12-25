@@ -107,8 +107,10 @@ Do not install project templates, change global settings or grant permissions.
   verification is unavailable, report the blocker. For defects use rework, fix,
   resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
   For an interface task, before accept also look at the rendered result yourself at phone and
-  desktop width (simulator or device for native) with the browser or simulator tools you have.
-  Without them, tell the owner it is "not visually verified" and list the screens to check.
+  desktop width (simulator or device for native). Use a local or test build with test data and
+  the browser or simulator tools you already have. Do not install or download anything, and do
+  not use production or a signed-in live page for it. If that is not possible, it is "not
+  visually verified": list the screens to check, and accept only after the owner agrees to that.
   Report the verified commit, checks and limitations. Keep changes local.
 
 User request: $ARGUMENTS

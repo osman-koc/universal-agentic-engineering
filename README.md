@@ -280,8 +280,9 @@ web or mobile screens) is an interface task, also when that is only part of a bi
 repository and creates no state. Backend and CLI work does not load it.
 
 The project's own design system and rules win over the guide. Before accepting, the main session
-looks at the rendered result at phone and desktop width (simulator or device for native), or
-reports it as not visually verified and lists the screens to check.
+looks at the rendered result at phone and desktop width (simulator or device for native), using
+a local or test build with test data and installing nothing. If that is not possible, it reports
+"not visually verified", lists the screens to check and accepts only after the owner agrees.
 
 The guide is written in our own words from ideas in three public skill repositories. See the
 [credits and review notes](docs/design-sources.md). It is guidance, not enforcement, and the agent

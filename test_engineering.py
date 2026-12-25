@@ -958,6 +958,9 @@ class Design(unittest.TestCase):
         sections = [int(number) for number in re.findall(r"^(\d+)\. ", text, re.MULTILINE)]
         self.assertEqual(sections, list(range(11)))
         self.assertNotRegex(text, r"(?i)\b(npx|npm|curl|wget|pip3?)\b|https?://")
+        self.assertLessEqual(max(map(len, text.split("\n"))), 100)
+        self.assertIn("Your role's limits always win. Testers and reviewers check and report. "
+                      "They do not write the brief or fix anything.", " ".join(text.split()))
 
     def test_credits_match_sources(self):
         rows = (BASE / "docs/design-sources.md").read_text().split("\n")
@@ -972,7 +975,7 @@ class Design(unittest.TestCase):
                 self.assertTrue(full.startswith(short[1]), full)
 
     def test_instructions_state_the_rule(self):
-        profile = "If a design command is supplied, run it "
+        profile = "If the engineering.py design command is supplied, run it "
         wins = "The project's own design system wins."
         expected = {
             "skills/ua/SKILL.md": [
@@ -985,6 +988,9 @@ class Design(unittest.TestCase):
                 "before accept also look at the rendered result yourself at phone and desktop width",
                 '"not visually verified"',
                 "propose a gate for them before start, because gates cannot be added later.",
+                "Use a local or test build with test data and the browser or simulator tools you already have.",
+                "Do not install or download anything, and do not use production or a signed-in live page for it.",
+                'If that is not possible, it is "not visually verified": list the screens to check, and accept only after the owner agrees to that.',
                 "Never install third-party design skills, plugins or hooks"],
             "templates/engineering/SKILL.md": [
                 "A change to what people see or touch",
@@ -997,6 +1003,9 @@ class Design(unittest.TestCase):
                 "(simulator or device for native) before accept",
                 '"not visually verified"',
                 "Propose a gate for existing UI checks before start, because gates cannot be added later.",
+                "Use a local or test build with test data and the tools you already have.",
+                "Do not install or download anything, and do not use production or a signed-in live page for it.",
+                'If that is not possible, it is "not visually verified": list the screens to check, and accept only after the owner agrees to that.',
                 "Never install third-party design skills, plugins or hooks"],
             "templates/agents/uaef-developer.md": [
                 profile + "after isolation and the switch, before editing, and apply it within the supplied scope.",
