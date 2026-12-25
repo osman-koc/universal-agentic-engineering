@@ -5,12 +5,19 @@ description: Coordinate a local change using the engineering.py workflow and com
 Use the trusted absolute CLI path supplied by the owner. Run from the target repository
 root. Read AGENTS.md and inspect status before acting. For resume, reconcile the
 checkpoint with Git and stop if ownership or state is ambiguous.
+A change to what people see or touch (layout, style, components, motion, interface text, web
+or mobile screens) makes an interface task, also as part of a bigger one. Do not load the
+guide for other work. For an interface task run design (same CLI) once before planning and
+start. The project's design system and rules win. Give the full design command line to the
+developer, tester and reviewer, and propose a gate for existing UI checks. Never install
+third-party design skills, plugins or hooks for this.
 Run start ID SIZE RISK "criteria" --gate LABEL after scope approval, declaring every required
 gate (one --gate per label, proposed from the project's real checks and confirmed by the
 owner). A status policy of legacy means no declared gates: tell the owner and offer
 adopt --gate LABEL, never adopt without them. Follow the printed roles.
 Delegate implementation to uaef-developer, also for small changes. For size S with low
-risk override its model with a small, inexpensive one such as haiku. Give each agent the
+risk override its model with a small, inexpensive one such as haiku, but not when an interface
+change needs visual judgement (a pure text or typo fix does not). Give each agent the
 ticket, base or candidate SHA, scope, criteria and gates. Right before each dispatch read
 agent_branch from status and give it as the branch name. If agent_branch is null during an active task, stop and tell the
 owner. For rework pass the previous candidate SHA as the base plus the
@@ -26,6 +33,9 @@ Implement directly only when isolated agents are unavailable.
 Use abandon REASON only when the owner drops the task or its scope or risk was wrong.
 Run submit after integration, then check --label SUITE PROGRAM ARG... for each gate.
 Inspect actual output. Record independent passing reviews with review ROLE SHA "evidence".
+For an interface task, look at the rendered result yourself at phone and desktop width
+(simulator or device for native) before accept, else tell the owner it is "not visually
+verified" and list the screens to check.
 For any defect run rework and repeat from submit after fixing it. Before accept,
 confirm all criteria, counts, planned gates and reviews on the same SHA. If blocked,
 report the gap. Never invent an attestation. Never publish automatically.

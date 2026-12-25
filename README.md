@@ -4,9 +4,9 @@
 
 UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.9** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.10** · Python 3.10+ · Git · Standard library only
 
-[Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Recovery](#recovery) · [Limitations](#limitations) · [Roadmap](#roadmap)
+[Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Interface work](#interface-work) · [Recovery](#recovery) · [Limitations](#limitations) · [Roadmap](#roadmap)
 
 ## Install /ua
 
@@ -209,7 +209,7 @@ The main session plans, integrates and accepts. Each agent works in its own Git 
 
 | Profile | Model | Effort | Access |
 | --- | --- | --- | --- |
-| Developer | Sonnet, or a small model such as Haiku for S + low | medium | Writes and tests on its own branch |
+| Developer | Sonnet, or a small model such as Haiku for S + low without visual judgement | medium | Writes and tests on its own branch |
 | Tester | Sonnet | medium | Runs the candidate, writes test code only |
 | Reviewer, Security | Sonnet | high | Inspects and scans, has no edit tools |
 
@@ -272,6 +272,21 @@ Record a review only after receiving independent evidence for that exact candida
 python3 "$CLI" review tester "$(git rev-parse HEAD)" "Replace with verified findings"
 ```
 
+## Interface work
+
+A task that changes what people see or touch (layout, style, components, motion, interface text,
+web or mobile screens) is an interface task, also when that is only part of a bigger task. /ua and
+/engineering then use one shared guide, printed by `python3 "$CLI" design`. It works outside a Git
+repository and creates no state. Backend and CLI work does not load it.
+
+The project's own design system and rules win over the guide. Before accepting, the main session
+looks at the rendered result at phone and desktop width (simulator or device for native), or
+reports it as not visually verified and lists the screens to check.
+
+The guide is written in our own words from ideas in three public skill repositories. See the
+[credits and review notes](docs/design-sources.md). It is guidance, not enforcement, and the agent
+profiles have no browser tools.
+
 ## Recovery
 
 | Situation | Next step |
@@ -299,6 +314,7 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 - **The lock only covers tasks saved by alpha.7.** The lock stops alpha.3 to alpha.6 from acting on a gated task, and they leave it untouched. Tasks saved by alpha.5 or alpha.6 and not yet touched by alpha.7 are still flat and are not protected against alpha.3 or alpha.4.
 - **Confirmation binds to bytes, not to a publisher.** Authenticity needs attestations (Roadmap). An update from alpha.6 itself still confirms by version only, because the old updater runs. Token freshness comes from the install ID. Only an older updater, which does not replace it, still relies on the modification time of `current.json` alone. After the update from alpha.7 the ID exists only from the first change made by alpha.8, and until then the modification time guards.
 - **Read-only roles are not enforced.** Reviewer and security have Bash. Their read-only role is an instruction plus missing edit tools.
+- **The interface guide is guidance, not enforcement.** The CLI does not check that it was applied or that anyone saw the result. The agent profiles have no browser tools, so the rendered check is the main session's job.
 - **Worktrees are not a sandbox.** Claude Code keeps file tools inside an agent's worktree, but a shell command can still write elsewhere. Use native Claude Code sandboxing or your own PreToolUse hook when agents must be confined. Setup leaves hooks untouched. This is not verified by the CLI tests.
 - **Command-rewriting hooks.** In auto mode, a hook that rewrites a shell command can leave the call without a permission verdict. The agent profiles treat that as a refusal, stop and report it. Try your hook setup in a disposable repository first.
 - **Platform validation.** The CLI test suite covers disposable Git repositories. Live Claude Code behavior requires separate verification.

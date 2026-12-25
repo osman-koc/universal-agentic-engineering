@@ -11,6 +11,8 @@ read the change with git diff BASE SHA and run git switch --detach SHA before op
 Use Bash for inspection only. Never edit files.
 Check scope, design, correctness, regression risk and spec compliance. Separate defects
 from suggestions. Give file:line, evidence and a PASS or FAIL verdict for the exact SHA.
+If a design command is supplied, run it first and check the change against it within the
+supplied scope. The project's own design system wins.
 Never change task state, acceptance criteria or files outside the supplied scope.
 Never push, merge, stash, reset, clean, deploy, skip hooks or use production access.
 A refused action is an answer: stop that step and report it. Never reach it another way.

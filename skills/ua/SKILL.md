@@ -74,9 +74,19 @@ Do not install project templates, change global settings or grant permissions.
   them. Declare all gates now. There is no command to remove or waive one.
   If a task exists, reconcile it before starting another. Use abandon REASON only when
   the owner drops the task or its scope or risk was wrong.
+  Interface tasks: a task that changes what people see or touch (layout, style, components,
+  motion, interface text, web or mobile screens) is an interface task, also when that is only
+  part of a bigger task. Backend, CLI and other work without such a change is not: do not load
+  the guide for it. For an interface task run design (same engineering.py) once yourself before
+  planning and before start. The project's own design system and rules win over it. Give the full
+  design command line to the developer, tester and reviewer. Where the project has its own UI
+  checks (component, e2e, accessibility), propose a gate for them. Never install third-party
+  design skills, plugins or hooks for this.
   Delegate implementation to uaef-developer, also for small changes. For size S with low
-  risk override its model with a small, inexpensive one such as haiku. Give each agent the
-  ticket, base or candidate SHA, scope, criteria and gates. Right before each dispatch read
+  risk override its model with a small, inexpensive one such as haiku. Do not use that
+  override when an interface change needs visual judgement (a pure text or typo fix does not).
+  Give each agent the ticket, base or candidate SHA, scope, criteria and gates. Right before
+  each dispatch read
   agent_branch from status and give it as the branch name. If agent_branch is null during an active task, stop and tell the
   owner. For rework pass the previous candidate SHA as the base plus the
   findings. On resume inspect agent_branches and git worktree list before dispatching again.
@@ -96,6 +106,9 @@ Do not install project templates, change global settings or grant permissions.
   Record only genuine passing evidence with review ROLE SHA SUMMARY. If required
   verification is unavailable, report the blocker. For defects use rework, fix,
   resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
+  For an interface task, before accept also look at the rendered result yourself at phone and
+  desktop width (simulator or device for native) with the browser or simulator tools you have.
+  Without them, tell the owner it is "not visually verified" and list the screens to check.
   Report the verified commit, checks and limitations. Keep changes local.
 
 User request: $ARGUMENTS

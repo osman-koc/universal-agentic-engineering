@@ -12,6 +12,8 @@ checkout. Run the supplied isolation command first, include its output in your r
 stop if the level is "shared". Run git switch --detach SHA with the supplied candidate and
 confirm HEAD.
 Map each criterion to a test: positive, negative, edge and regression. Run them yourself.
+If a design command is supplied, run it first and check the candidate against it within the
+supplied scope. The project's own design system wins.
 Edit test code only, never production code. For added tests run git switch -c
 BRANCH with the supplied branch name, commit them there and report the SHA. If that branch
 already exists, stop and report it. Never reset or overwrite a branch. They need integration

@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -13,6 +14,8 @@ import unittest
 from unittest.mock import patch
 
 import engineering
+import install
+import update
 from engineering import BASE, route
 
 FIXTURES = BASE / "fixtures"
@@ -916,6 +919,113 @@ class SkillMode(unittest.TestCase):
                 "help do not turn it off either."]:
             with self.subTest(rule=rule):
                 self.assertIn(rule, mode)
+
+
+class Design(unittest.TestCase):
+    SOURCES = ("emilkowalski/skills", "pbakaus/impeccable", "Leonxlnx/taste-skill")
+
+    def temp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return Path(temp.name)
+
+    def design(self, cwd, **env):
+        return subprocess.run([sys.executable, BASE / "engineering.py", "design"], cwd=cwd,
+                              capture_output=True, env=dict(os.environ, **env))
+
+    def flat(self, name):
+        return " ".join((BASE / name).read_text().split())
+
+    def test_prints_guide_outside_git_without_state(self):
+        root = self.temp()
+        result = self.design(root, PATH="")  # without PATH any Git call would fail
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.replace(b"\r\n", b"\n"), engineering.DESIGN.encode())
+        self.assertEqual(list(root.iterdir()), [])
+
+    def test_creates_no_state_in_a_repository(self):
+        root = self.temp()
+        subprocess.check_call(["git", "init", "-q"], cwd=root)
+        self.assertEqual(self.design(root).returncode, 0)
+        self.assertFalse((root / ".git/uaef").exists())
+        self.assertEqual([path.name for path in root.iterdir()], [".git"])
+
+    def test_guide_text(self):
+        text = engineering.DESIGN
+        self.assertTrue(text.isascii())
+        self.assertLess(len(text), 12000)
+        self.assertTrue(text.endswith(".\n") and not text.endswith("\n\n"))
+        sections = [int(number) for number in re.findall(r"^(\d+)\. ", text, re.MULTILINE)]
+        self.assertEqual(sections, list(range(11)))
+        self.assertNotRegex(text, r"(?i)\b(npx|npm|curl|wget|pip3?)\b|https?://")
+
+    def test_credits_match_sources(self):
+        rows = (BASE / "docs/design-sources.md").read_text().split("\n")
+        credits = " ".join(engineering.DESIGN.split("Credits:")[1].split())
+        for name in self.SOURCES:
+            with self.subTest(source=name):
+                short = re.search(re.escape(name) + r" ([0-9a-f]{7}) \(", credits)
+                self.assertIsNotNone(short)
+                row = next(row for row in rows if row.startswith(f"| https://github.com/{name} "))
+                full = row.split("|")[2].strip()
+                self.assertRegex(full, r"^[0-9a-f]{40}$")
+                self.assertTrue(full.startswith(short[1]), full)
+
+    def test_instructions_state_the_rule(self):
+        profile = "If a design command is supplied, run it first and "
+        wins = "The project's own design system wins."
+        expected = {
+            "skills/ua/SKILL.md": [
+                "a task that changes what people see or touch",
+                "Backend, CLI and other work without such a change is not: do not load the guide",
+                "run design (same engineering.py) once yourself before planning",
+                "The project's own design system and rules win over it.",
+                "Give the full design command line to the developer, tester and reviewer.",
+                "Do not use that override when an interface change needs visual judgement",
+                "look at the rendered result yourself at phone and desktop width",
+                '"not visually verified"',
+                "propose a gate for them",
+                "Never install third-party design skills, plugins or hooks"],
+            "templates/engineering/SKILL.md": [
+                "A change to what people see or touch",
+                "Do not load the guide for other work.",
+                "run design (same CLI) once before planning",
+                "The project's design system and rules win.",
+                "Give the full design command line to the developer, tester and reviewer",
+                "but not when an interface change needs visual judgement",
+                "look at the rendered result yourself at phone and desktop width",
+                '"not visually verified"',
+                "propose a gate for existing UI checks",
+                "Never install third-party design skills, plugins or hooks"],
+            "templates/agents/uaef-developer.md": [
+                profile + "apply it within the supplied scope.", wins,
+                "Report whether you saw the result rendered."],
+            "templates/agents/uaef-tester.md": [
+                profile + "check the candidate against it within the supplied scope.", wins],
+            "templates/agents/uaef-reviewer.md": [
+                profile + "check the change against it within the supplied scope.", wins]}
+        for name, rules in expected.items():
+            text = self.flat(name)
+            for rule in rules:
+                with self.subTest(name=name, rule=rule):
+                    self.assertIn(rule, text)
+
+    def test_design_is_not_a_ua_command(self):
+        text = (BASE / "skills/ua/SKILL.md").read_text()
+        hint = next(line for line in text.split("\n") if line.startswith("argument-hint:"))
+        self.assertNotIn("design", re.findall(r"[a-z-]+", hint))
+        flat = self.flat("skills/ua/SKILL.md")
+        commands = flat[flat.index("only when they are the whole request:"):flat.index("help.")]
+        self.assertNotIn("design", re.findall(r"[a-z-]+", commands))
+
+    def test_bundle_keeps_the_file_list_old_updaters_accept(self):
+        names = {
+            "agents/uaef-developer.md", "agents/uaef-reviewer.md", "agents/uaef-security.md",
+            "agents/uaef-tester.md", "skills/ua/engineering.py", "skills/ua/rules.md",
+            "skills/ua/update.py", "skills/ua/CHANGELOG.md", "skills/ua/VERSION",
+            "skills/ua/SKILL.md"}
+        self.assertEqual(set(update.FILES), names)
+        self.assertEqual(set(install.bundle()["files"]), names)
 
 
 class AgentEffort(unittest.TestCase):
