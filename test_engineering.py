@@ -961,6 +961,9 @@ class Design(unittest.TestCase):
         self.assertLessEqual(max(map(len, text.split("\n"))), 100)
         self.assertIn("Your role's limits always win. Testers and reviewers check and report. "
                       "They do not write the brief or fix anything.", " ".join(text.split()))
+        self.assertIn("Use a local or test build with test data and the tools you already have. "
+                      "Install or download nothing for this and never use production. If that is "
+                      "not possible, it is not visually verified.", " ".join(text.split()))
 
     def test_credits_match_sources(self):
         rows = (BASE / "docs/design-sources.md").read_text().split("\n")

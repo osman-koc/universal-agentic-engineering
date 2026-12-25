@@ -363,11 +363,14 @@ d) Values, when the project has no motion tokens:
 - Look at the rendered result at each size and theme, with real and worst-case content. Source
   code alone is not visual evidence. Without a renderer write "not visually verified" and list
   the screens and states to check.
+- Use a local or test build with test data and the tools you already have. Install or download
+  nothing for this and never use production. If that is not possible, it is not visually
+  verified.
 - Go through the main task by keyboard and by touch. Interrupt and reverse each animation.
 - Implementing: find the weakest part, fix it once, look again, stop. Remove decoration before
   adding more.
-- Report: the lines from section 1, states covered, sizes and themes seen, deviations from
-  this guide with the reason, and what stays unverified.
+- Report (implementing): the lines from section 1, states covered, sizes and themes seen,
+  deviations from this guide with the reason, and what stays unverified.
 - Reviewing: give file:line or a screenshot, the effect on the user and a concrete fix. Broken
   task, accessibility, wrong facts, missing states and design system drift are defects. Taste
   alone is a suggestion.
