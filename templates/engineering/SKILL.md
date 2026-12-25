@@ -9,8 +9,8 @@ A change to what people see or touch (layout, style, components, motion, interfa
 or mobile screens) makes an interface task, also as part of a bigger one. Do not load the
 guide for other work. For an interface task run design (same CLI) once before planning and
 start. The project's design system and rules win. Give the full design command line to the
-developer, tester and reviewer, and propose a gate for existing UI checks. Never install
-third-party design skills, plugins or hooks for this.
+developer, tester and reviewer. Propose a gate for existing UI checks before start, because
+gates cannot be added later. Never install third-party design skills, plugins or hooks for this.
 Run start ID SIZE RISK "criteria" --gate LABEL after scope approval, declaring every required
 gate (one --gate per label, proposed from the project's real checks and confirmed by the
 owner). A status policy of legacy means no declared gates: tell the owner and offer

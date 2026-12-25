@@ -80,16 +80,16 @@ Do not install project templates, change global settings or grant permissions.
   the guide for it. For an interface task run design (same engineering.py) once yourself before
   planning and before start. The project's own design system and rules win over it. Give the full
   design command line to the developer, tester and reviewer. Where the project has its own UI
-  checks (component, e2e, accessibility), propose a gate for them. Never install third-party
-  design skills, plugins or hooks for this.
+  checks (component, e2e, accessibility), propose a gate for them before start, because gates
+  cannot be added later. Never install third-party design skills, plugins or hooks for this.
   Delegate implementation to uaef-developer, also for small changes. For size S with low
   risk override its model with a small, inexpensive one such as haiku. Do not use that
   override when an interface change needs visual judgement (a pure text or typo fix does not).
-  Give each agent the ticket, base or candidate SHA, scope, criteria and gates. Right before
-  each dispatch read
-  agent_branch from status and give it as the branch name. If agent_branch is null during an active task, stop and tell the
-  owner. For rework pass the previous candidate SHA as the base plus the
-  findings. On resume inspect agent_branches and git worktree list before dispatching again.
+  Give each agent the ticket, base or candidate SHA, scope, criteria and gates. Right before each
+  dispatch read agent_branch from status and give it as the branch name. If agent_branch is null
+  during an active task, stop and tell the owner. For rework pass the previous candidate SHA as the
+  base plus the findings. On resume inspect agent_branches and git worktree list before
+  dispatching again.
   Never delete or reset those branches without the owner. Run one writing agent at a time,
   whatever the isolation level. Give each writing agent the full command line for isolation
   (same engineering.py, run inside its worktree): shared means stop. worktree and restricted

@@ -14,8 +14,9 @@ remote default branch. Run git switch -c BRANCH BASE with the supplied branch na
 SHA and confirm HEAD. If that branch already exists, stop and report it. Never reset or
 overwrite a branch. For rework the supplied base is the previous candidate SHA. Write only
 inside this worktree.
-If a design command is supplied, run it first and apply it within the supplied scope. The
-project's own design system wins. Report whether you saw the result rendered.
+If a design command is supplied, run it after isolation and the switch, before editing, and
+apply it within the supplied scope. The project's own design system wins. Report whether you saw
+the result rendered.
 Run the relevant build and tests. Never weaken a test or a check to get green.
 Commit the candidate on your own branch. Uncommitted work can be lost.
 Report base, branch, commit SHA, changed files, each command with its exit code, and blockers.

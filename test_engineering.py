@@ -972,7 +972,7 @@ class Design(unittest.TestCase):
                 self.assertTrue(full.startswith(short[1]), full)
 
     def test_instructions_state_the_rule(self):
-        profile = "If a design command is supplied, run it first and "
+        profile = "If a design command is supplied, run it "
         wins = "The project's own design system wins."
         expected = {
             "skills/ua/SKILL.md": [
@@ -984,7 +984,7 @@ class Design(unittest.TestCase):
                 "Do not use that override when an interface change needs visual judgement",
                 "look at the rendered result yourself at phone and desktop width",
                 '"not visually verified"',
-                "propose a gate for them",
+                "propose a gate for them before start, because gates cannot be added later.",
                 "Never install third-party design skills, plugins or hooks"],
             "templates/engineering/SKILL.md": [
                 "A change to what people see or touch",
@@ -995,15 +995,17 @@ class Design(unittest.TestCase):
                 "but not when an interface change needs visual judgement",
                 "look at the rendered result yourself at phone and desktop width",
                 '"not visually verified"',
-                "propose a gate for existing UI checks",
+                "Propose a gate for existing UI checks before start, because gates cannot be added later.",
                 "Never install third-party design skills, plugins or hooks"],
             "templates/agents/uaef-developer.md": [
-                profile + "apply it within the supplied scope.", wins,
+                profile + "after isolation and the switch, before editing, and apply it within the supplied scope.",
+                wins,
                 "Report whether you saw the result rendered."],
             "templates/agents/uaef-tester.md": [
-                profile + "check the candidate against it within the supplied scope.", wins],
+                profile + "after isolation and the switch to the candidate, before checking, and check the "
+                "candidate against it within the supplied scope.", wins],
             "templates/agents/uaef-reviewer.md": [
-                profile + "check the change against it within the supplied scope.", wins]}
+                profile + "before reviewing and check the change against it within the supplied scope.", wins]}
         for name, rules in expected.items():
             text = self.flat(name)
             for rule in rules:
