@@ -5,6 +5,7 @@ import io
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -574,6 +575,33 @@ class Updates(unittest.TestCase):
         self.assertIn("copy uaef/checkpoint.json", preview)
         self.call("rollback", self.token("rollback"))
         u.verify(self.root, self.old)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows ends the process without a signal")
+    def test_signals_release_the_lock_and_an_ignored_hangup_stays_ignored(self):
+        lock, started, go = self.state / "writer.lock", self.root / "started", self.root / "go"
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import update as u; from pathlib import Path\n"
+                "root = Path(sys.argv[2])\n"
+                "def operation():\n"
+                "    (root / 'started').touch()\n"
+                "    while not (root / 'go').exists(): time.sleep(0.05)\n"
+                "u.locked(root, operation)")
+        for number, ignored in [(signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGHUP, True)]:
+            with self.subTest(signal=number, ignored=ignored):
+                started.unlink(missing_ok=True)
+                process = subprocess.Popen(
+                    [sys.executable, "-I", "-c", code, str(Path(u.__file__).parent), str(self.root)], stderr=subprocess.DEVNULL,
+                    preexec_fn=(lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) if ignored else None)  # as nohup does
+                deadline = time.time() + 20
+                while not started.exists() and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(lock.exists())
+                process.send_signal(number)
+                if ignored:
+                    time.sleep(0.2)
+                    self.assertIsNone(process.poll())
+                    go.touch()
+                self.assertEqual(process.wait(20) == 0, ignored)
+                self.assertFalse(lock.exists())
 
     def test_versions_accept_ascii_digits_only(self):
         for tag in ["v6.0.0-alpha.1\u0667", "6.0.0-alpha.\u0667", "\u0666.0.0", "6.\u0660.0", "6.0.0-alpha.1\n"]:

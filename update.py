@@ -332,7 +332,11 @@ def locked(root, operation):
             stream.write(str(os.getpid()))
     except FileExistsError:
         raise ValueError(f"Another /ua maintenance command is running. If not, remove {lock}") from None
-    signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(f"Interrupted by signal {signum}"))
+    stop = lambda signum, _frame: sys.exit(f"Interrupted by signal {signum}")
+    signal.signal(signal.SIGTERM, stop)
+    hangup = getattr(signal, "SIGHUP", None)  # not on Windows
+    if hangup and signal.getsignal(hangup) != signal.SIG_IGN:  # ignored under nohup
+        signal.signal(hangup, stop)
     try:
         operation()
     finally:
