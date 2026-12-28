@@ -1086,6 +1086,35 @@ class Workflow(unittest.TestCase):
         self.cli("gate", "--label", "fixture", "--reason", "x", *self.PASS, ok=False)  # interrupted: use rework
         self.cli("accept", ok=False)
 
+    def test_junit_error_element_blocks_acceptance(self):
+        self.candidate(gate="unit", command=self.JUNIT)
+        self.junit("<testsuite><testcase><error/></testcase></testsuite>", False)
+
+    def test_a_check_that_changes_the_checkout_is_not_recorded_as_passed(self):
+        self.candidate(command=[sys.executable, "-c", "open('leftover', 'w').close()"])
+        self.cli("check", "--label", "fixture", ok=False)
+        (self.root / "leftover").unlink()  # a clean checkout again must not turn the run into a pass
+        self.assertIsNone(self.state()["task"]["checks"][0]["exit"])
+        self.cli("accept", ok=False)
+
+    def test_an_existing_junit_report_is_not_read_again(self):
+        self.candidate(gate="unit")
+        (self.root / ".git/code").write_text("0")  # the command exits 0 and writes no report
+        report = self.root / ".git" / "old.xml"
+        report.write_text("<testsuite><testcase/></testsuite>")
+        before = self.path.read_bytes()
+        result = self.run_new("check", "--label", "unit", "--junit", str(report))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("new report path", result.stderr)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.cli("accept", ok=False)
+
+    def test_a_command_of_an_undeclared_gate_is_damage_before_submit_too(self):
+        self.stage("active")
+        task = json.loads(self.path.read_text())["task"]
+        task["commands"]["other"] = self.PASS
+        self.assert_damaged(self.stored(task, 3), [["status"], ["submit"]])
+
     def test_tasks_without_commands_keep_their_rules(self):
         for stage in ("active", "review"):
             with self.subTest(stage=stage):
