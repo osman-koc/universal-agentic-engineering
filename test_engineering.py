@@ -1416,6 +1416,8 @@ class Workflow(unittest.TestCase):
                     self.git("rev-parse", "HEAD^{tree}")]:
             with self.subTest(sha=sha):
                 self.review(self.record(reviewed_sha=sha, delta="read it", **files), ok=False)
+        self.assertIn("reviewed_sha is the task base or a commit before it",
+                      self.review(self.record(reviewed_sha=base, delta="x", **files), ok=False))
         self.assertIn("delta", self.review(self.record(reviewed_sha=examined, **files), ok=False))
         shown = self.review(self.record(reviewed_sha=examined, delta="read, ran\u202e nothing", **files))
         delta = ["moved", "sample", "\u0131.txt"]
@@ -1424,8 +1426,60 @@ class Workflow(unittest.TestCase):
         self.assertEqual(sorted(self.state()["task"]["review_records"]["tester"][-1]["delta_files"]), delta)
         result = self.run_new("accept")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("descend", shown + result.stderr)
         for part in ["Delta review (tester)", examined, "sample", "read, ran\\u202e nothing"]:
             self.assertIn(part, result.stderr)
+
+    def test_review_may_name_files_that_only_the_examined_commit_has(self):
+        self.commit("one\ntwo\nthree")
+        self.cli("start", "T1", "M", "medium", "x", "--gate", "fixture")
+        self.cli("gate", "--label", "fixture", *self.PASS)
+        self.commit("one")
+        candidate = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "tests")
+        (self.root / "added").write_text("a\nb")
+        self.git("add", "added")
+        self.commit("one\ntwo")
+        examined = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.assertEqual(self.git("rev-parse", "HEAD"), candidate)
+        self.cli("submit")
+
+        def record(name, line, sha=examined):
+            finding = dict(severity="low", status="fixed", text="x", file=name, line=line)
+            return self.record(reviewed_sha=sha, delta="only the added test", files=["added"] if sha == examined else ["sample"],
+                               findings=[finding])
+        self.review(record("added", 2))
+        self.review(record("added", 3), ok=False)
+        self.review(record("sample", 1))
+        self.review(record("sample", 2), ok=False)  # the candidate counts first
+        self.review(record("added", 1, candidate), ok=False)
+
+    def test_review_of_an_unrelated_commit_is_named(self):
+        self.commit("task base")
+        self.git("branch", "side", "HEAD~1")
+        self.candidate("medium")
+        self.check()
+        self.git("switch", "-q", "side")
+        self.git("commit", "-q", "--allow-empty", "-m", "side")
+        side = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        note = f"The tester record examined {side}, which does not descend from the task base"
+        self.assertIn(note, self.review(self.record(reviewed_sha=side, delta="nothing")))
+        self.assertIn(note, self.run_new("accept").stderr)
+
+    def test_line_counts_are_read_once_per_file(self):
+        self.candidate("medium")
+        findings = [dict(severity="low", status="fixed", text="x", file="sample", line=1)] * 40
+        source = self.root / ".git/review.json"
+        source.write_text(json.dumps(self.record(findings=findings)))
+        task, cwd, real = self.state()["task"], Path.cwd(), subprocess.check_output
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+        with patch.object(engineering.subprocess, "check_output", side_effect=real) as calls:
+            engineering.read_review("tester", str(source), task)
+        os.chdir(cwd)
+        self.assertEqual(sum(call.args[0][1] == "cat-file" for call in calls.call_args_list), 1)
 
     def test_same_content_in_another_commit_needs_no_delta_text(self):
         self.candidate("medium")

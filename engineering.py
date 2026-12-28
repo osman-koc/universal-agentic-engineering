@@ -302,6 +302,16 @@ def parse_review(source):
         raise ValueError("Nested too deeply") from None
 
 
+def ancestry(first, second):
+    """0 when the first commit is the second or one before it, 1 when not, else a Git error."""
+    return subprocess.run(["git", "merge-base", "--is-ancestor", first, second], capture_output=True).returncode
+
+
+def warn_unrelated(role, record, task):
+    if ancestry(task["base"], record["reviewed_sha"]) != 0:
+        warn(f"The {role} record examined {record['reviewed_sha']}, which does not descend from the task base")
+
+
 def read_review(role, source, task):
     """A validated record that fits the candidate and the base of the task."""
     data = parse_review(source)
@@ -310,24 +320,26 @@ def read_review(role, source, task):
     known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", examined + "^{commit}"],
                            text=True, capture_output=True).stdout.strip()
     require(known == examined, "reviewed_sha is not a commit in this repository")
-    # The base and everything before it contain nothing of this task.
-    require(subprocess.run(["git", "merge-base", "--is-ancestor", examined, task["base"]],
-                           capture_output=True).returncode == 1, "reviewed_sha contains no change of this task")
+    require(ancestry(examined, task["base"]) == 1, "reviewed_sha is the task base or a commit before it")
     if examined != sha:
         require("delta" in data or git("rev-parse", examined + "^{tree}") == git("rev-parse", sha + "^{tree}"),
                 "The reviewed commit differs from the candidate, so delta must say what of the difference was examined")
         names = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
                                          "--ignore-submodules=none", examined, sha])
         data["delta_files"] = names.decode("utf8", "surrogateescape").split("\0")[:-1]
-    now, before = tree_files(sha), tree_files(task["base"])
+    trees = [tree_files(commit) for commit in dict.fromkeys((sha, examined, task["base"]))]
+    blobs, lines = {}, {}
+    for tree in reversed(trees):  # the candidate counts first, then the examined commit, then the base
+        blobs.update(tree)
     for path in data["files"] + [item["file"] for item in data["findings"] if "file" in item]:
-        require(path in now or path in before, f"Not a file of the candidate or the task base: {brief(path)}")
+        require(path in blobs, f"Not a file of the candidate, the examined commit or the task base: {brief(path)}")
     for item in data["findings"]:
         if "line" in item:
             path = item["file"]
-            content = subprocess.check_output(["git", "cat-file", "blob", now.get(path) or before[path]])
-            lines = content.count(b"\n") + (content[-1:] not in (b"", b"\n"))
-            require(item["line"] <= lines, f"{brief(path)} has {lines} lines, not {item['line']}")
+            if path not in lines:
+                content = subprocess.check_output(["git", "cat-file", "blob", blobs[path]])
+                lines[path] = content.count(b"\n") + (content[-1:] not in (b"", b"\n"))
+            require(item["line"] <= lines[path], f"{brief(path)} has {lines[path]} lines, not {item['line']}")
     return data
 
 
@@ -668,7 +680,7 @@ delta         required when that commit's content differs from the candidate: wh
               you examined, and whether you ran anything on it. Otherwise leave it out
 checked       what you checked, at least one entry, also when there are no findings
 files         repository paths you examined, at least one, with / and exactly as Git stores them.
-              Each is a file of the candidate, or of the task base when it was deleted
+              Each is a file of the candidate, of the commit you examined or of the task base
 commands      what you really ran: command, exit (the real exit code, a number), result.
               May be empty ([]) except for the tester
 findings      may be empty ([]). Each entry has
@@ -676,7 +688,8 @@ findings      may be empty ([]). Each entry has
   status      open, fixed (you checked it again), tracked (not for critical and high) or
               waived (only when your task text quotes the owner's decision, otherwise open)
   text        the defect, its effect and the fix
-  file, line  optional. Leave both out for a finding about the whole repository
+  file, line  optional. Leave both out for a finding about the whole repository. A line counts in
+              the first of candidate, examined commit and task base that has the file
   note        required for tracked (where) and waived (the owner's words)
 test_proof    tester only, and required there. method is base, mutation or none. detail says how the
               new or changed tests failed without the change, or why that does not apply
@@ -894,6 +907,7 @@ def main():
                             raise ValueError(f"Review refused: {exc}. Run review-format for the format") from None
                         task["review_records"].setdefault(args.role, []).append(record)
                         task["reviews"][args.role] = record["verdict"]
+                        warn_unrelated(args.role, record, task)
                         if "delta_files" in record:
                             print(f"The reviewed commit is not the candidate. Changed files: {len(record['delta_files'])}")
                             print("".join(f"  {esc(name)}\n" for name in record["delta_files"]), end="")
@@ -922,6 +936,7 @@ def main():
                                 warn(f"Marked waived in the {role} record, owner decision not verified by this tool: "
                                      f"{finding_text(item)}. {item['note']}")
                         if "delta_files" in last:
+                            warn_unrelated(role, last, task)
                             warn(f"Delta review ({role}): examined {last['reviewed_sha']}. Changed after that: "
                                  f"{', '.join(last['delta_files']) or 'nothing'}. {last.get('delta', '')}")
                     task["stage"] = "done"
