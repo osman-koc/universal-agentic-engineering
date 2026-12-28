@@ -1366,6 +1366,69 @@ class Workflow(unittest.TestCase):
                      *engineering.SEVERITIES, *engineering.STATUSES, "mutation", "none", "note", "line"]:
             self.assertIn(word, text)
 
+    # History and rework reasons.
+    def done_files(self, ticket="T1"):
+        return sorted((self.root / ".git/uaef").glob(f"done-{ticket}-*.json"))
+
+    def test_start_keeps_the_finished_task(self):
+        for by in ("new", "alpha10", "alpha4"):
+            with self.subTest(by=by):
+                if by == "alpha4":
+                    self.legacy_candidate()
+                    self.cli("check", "--label", "unit", *self.PASS)
+                    self.cli("accept")
+                else:
+                    self.stage("done", by=by)
+                before, known = self.path.read_bytes(), self.done_files()
+                for args in [["a..b", "S", "low", "x", "--gate", "a"], ["T2", "S", "low", " ", "--gate", "a"],
+                             ["T2", "S", "low", "x"], ["T2", "S", "low", "x", "--gate", " "]]:
+                    self.cli("start", *args, ok=False)  # a refused start moves nothing
+                self.assertEqual((self.path.read_bytes(), self.done_files()), (before, known))
+                self.cli("start", "T2", "S", "low", "x", "--gate", "a")
+                saved = [p for p in self.done_files() if p not in known]
+                self.assertEqual([p.read_bytes() for p in saved], [before])
+                self.assertEqual(self.state()["task"]["ticket"], "T2")
+                self.cli("abandon", "next case")
+                self.assertEqual(self.done_files("T2"), [])
+                self.commit("after " + by)
+
+    def test_interrupted_start_loses_nothing(self):
+        self.stage("done")
+        before = self.path.read_bytes()
+        cwd = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+        argv = ["engineering.py", "start", "T2", "S", "low", "x", "--gate", "a"]
+        with patch.object(sys, "argv", argv), patch.object(engineering, "save", side_effect=KeyboardInterrupt), \
+                patch.object(engineering.signal, "signal"), self.assertRaises(KeyboardInterrupt):
+            engineering.main()
+        os.chdir(cwd)
+        self.assertEqual([p.read_bytes() for p in self.done_files()], [before])
+        self.assertEqual(self.state()["task"], {})
+        self.cli("start", "T2", "S", "low", "x", "--gate", "a")
+        self.assertEqual(len(self.done_files()), 1)
+
+    def test_rework_reason(self):
+        for by in ("new", "alpha10"):
+            with self.subTest(by=by):
+                self.stage("review", by=by)
+                before = self.path.read_bytes()
+                for blank in ("", " ", "\u200b"):
+                    self.cli("rework", blank, ok=False)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.cli("rework", "tester found a missing case")
+                self.cli("submit")
+                self.cli("rework")
+                attempts = self.state()["task"]["attempts"]
+                self.assertEqual([a.get("reason") for a in attempts], ["tester found a missing case", None])
+                self.assertNotIn("reason", attempts[1])
+                task = self.state()["task"]
+                for reason in ("", " ", 1, None):
+                    bad = dict(task, attempts=[dict(attempts[0], reason=reason)])
+                    self.assert_damaged(self.stored(bad, 3 if by == "new" else 2), [["status"], ["submit"]])
+                self.path.write_text(json.dumps(self.stored(task, 3 if by == "new" else 2)))
+                self.cli("abandon", "next case")
+
 
 class PersonalSkill(unittest.TestCase):
     def setUp(self):
@@ -1631,6 +1694,9 @@ class EvidenceRules(unittest.TestCase):
             "If the engineering.py review-format command is supplied, run it and end the report with that JSON.",
             "reviewed_sha is the commit you really had checked out",
             "commands lists only what you really ran, with real exit codes."])
+
+    def test_rework_gives_a_reason(self):
+        self.assert_rules(self.SKILLS, ['rework "REASON"'])
 
     def test_new_commands_are_not_ua_commands(self):
         text = (BASE / self.SKILLS[0]).read_text()

@@ -47,6 +47,6 @@ For an interface task, look at the rendered result yourself at phone and desktop
 the tools you already have. Do not install or download anything, and do not use production or a
 signed-in live page for it. If that is not possible, it is "not visually verified": list the
 screens to check, and accept only after the owner agrees to that.
-For any defect run rework and repeat from submit after fixing it. Before accept,
+For any defect run rework "REASON" and repeat from submit after fixing it. Before accept,
 confirm all criteria, counts, planned gates and reviews on the same SHA. If blocked,
 report the gap. Never invent an attestation. Never publish automatically.

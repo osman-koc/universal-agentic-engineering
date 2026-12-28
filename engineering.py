@@ -392,6 +392,8 @@ def well_formed(task):
             check_gates(task["gates"])
         except ValueError:
             ok = False
+    ok = ok and all("reason" not in a or isinstance(a["reason"], str) and filled(a["reason"])
+                    for a in task.get("attempts", []) if isinstance(a, dict))
     # Released versions write these only from submit on, but when present they must be sound.
     for key in ("sha", "checks", "reviews"):
         ok = ok and (key in task or task["stage"] == "active")
@@ -652,8 +654,10 @@ Example of a tester record. Reviewer and security leave out test_proof:
 def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
-    for command in ["setup", "isolation", "design", "review-format", "status", "resume", "submit", "rework", "accept"]:
+    for command in ["setup", "isolation", "design", "review-format", "status", "resume", "submit", "accept"]:
         actions.add_parser(command)
+    rework = actions.add_parser("rework")
+    rework.add_argument("reason", nargs="?", help="Why the candidate was rejected, kept with its evidence")
     abandon = actions.add_parser("abandon")
     abandon.add_argument("reason")
     start = actions.add_parser("start")
@@ -733,6 +737,8 @@ def main():
                                    capture_output=True).returncode == 0,
                     "Ticket cannot form a valid branch name")
             check_gates(args.gate)
+            if task:  # the finished one stays readable
+                os.replace(state, directory / f"done-{task['ticket']}-{time.time_ns()}.json")
             task = dict(ticket=args.ticket, criteria=args.criteria, branch=branch,
                         base=head, stage="active", risk=args.risk, size=args.size,
                         roles=route(args.size, args.risk), gates=args.gate, commands={})
@@ -776,9 +782,12 @@ def main():
                     task["review_records"] = {}
             elif action == "rework":
                 require(task["stage"] == "review", "No candidate")
+                require(args.reason is None or filled(args.reason), "Provide a reason that is not blank, or none")
                 # Keep the rejected evidence visible. It never counts toward acceptance.
                 task.setdefault("attempts", []).append(
                     {key: task.pop(key) for key in ["sha", "checks", "reviews", "review_records"] if key in task})
+                if args.reason is not None:
+                    task["attempts"][-1]["reason"] = args.reason
                 task.update(stage="active")
             else:
                 require(task["stage"] == "review" and task["sha"] == head, "Stale or missing candidate")

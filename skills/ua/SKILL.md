@@ -113,7 +113,7 @@ Do not install project templates, change global settings or grant permissions.
   never turn a fail into a pass or a finding into fixed or waived yourself. waived needs the
   owner's decision, fixed a re-check by that role. Never ask a reviewer to claim a commit they
   did not examine. If required verification is unavailable, report the blocker. For defects
-  use rework, fix, resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
+  use rework "REASON", fix, resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
   For an interface task, before accept also look at the rendered result yourself at phone and
   desktop width (simulator or device for native). Use a local or test build with test data and
   the browser or simulator tools you already have. Do not install or download anything, and do

@@ -298,11 +298,11 @@ profiles have no browser tools.
 | Situation | Next step |
 | --- | --- |
 | Session interrupted | Run `resume` and compare the checkpoint with the branch, HEAD and working tree. |
-| A check failed or was interrupted | Run `rework`, fix the issue, commit, then `submit` and repeat the checks and reviews. |
+| A check failed or was interrupted | Run `rework "reason"`, fix the issue, commit, then `submit` and repeat the checks and reviews. |
 | A check could not start (typo) | Correct the command with `gate --label LABEL --reason TEXT PROGRAM ARG...` and run `check` again. No rework needed. |
 | A locked command is wrong | The same `gate` command with a reason. After a failed or interrupted check run `rework` first. |
 | A branch or stale agent worktree exists | Use the `agent_branch` name from `status`. Inspect `agent_branches` and `git worktree list`. Never delete or reset them without the owner. |
-| Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence stays listed under `attempts` and no longer counts. |
+| Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence and the optional reason stay listed under `attempts` and no longer count. |
 | Wrong scope or risk, or task dropped | Run `abandon "reason"`, then `start` again. The old record moves to `abandoned-TICKET-TIME.json`. |
 | An older version says "Missing task or wrong branch" | An unfinished task saved by a newer version is locked against alpha.3 to alpha.6 on purpose. Update `/ua` again, or `abandon` it (alpha.3 has no abandon command, so update instead; evidence moves to `abandoned-TICKET-TIME.json`). |
 | Any command says "Checkpoint format 3 is not supported" | alpha.7 to alpha.10 refuse an unfinished task saved by alpha.11 or newer and leave it untouched. Update `/ua` again to finish or abandon it. A finished task does not block them. |
@@ -312,7 +312,7 @@ profiles have no browser tools.
 | The updater says it cannot use `ua-state/install-id` | The file is not a regular file or unreadable. Nothing was changed. Remove it and preview again. |
 | Writer lock remains after a crash | The message names the process ID. Verify it is gone before removing the lock. |
 
-Run commands with `python3 "$CLI"` from the project root. The latest checkpoint and writer lock live under `$(git rev-parse --absolute-git-dir)/uaef/`. Starting the next task replaces the previous checkpoint. Keep long-term history in your issue tracker.
+Run commands with `python3 "$CLI"` from the project root. The latest checkpoint and writer lock live under `$(git rev-parse --absolute-git-dir)/uaef/`. Starting the next task moves the finished checkpoint to `done-TICKET-TIME.json` in the same directory. If a crash hits in between, run `start` again. Keep long-term history in your issue tracker.
 
 ## Limitations
 
