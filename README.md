@@ -4,7 +4,7 @@
 
 Universal Agentic Engineering (UAE for short) helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
-**v6.0.0-alpha.10** · Python 3.10+ · Git · Standard library only
+**v6.0.0-alpha.11** · Python 3.10+ · Git · Standard library only
 
 [Install /ua](#install-ua) · [Try it locally](#try-it-locally) · [Project setup](#project-setup) · [Review rules](#review-rules) · [Interface work](#interface-work) · [Recovery](#recovery) · [Limitations](#limitations) · [Roadmap](#roadmap)
 

@@ -1,3 +1,12 @@
+## 6.0.0-alpha.11
+- Breaking: every gate has one locked command. After `start`, set it with `gate --label LABEL PROGRAM ARG...`. `submit` refuses gates without one, and `check --label LABEL` runs exactly the stored command. Changing it needs `--reason TEXT`: the old command, its results and the reason stay in the record, `accept` prints them, and the gate must run again. A failed or interrupted gate cannot be changed before `rework`. Every new check records its arguments.
+- An argument `{junit}` becomes a fresh JUnit report path outside the checkout, read and removed after the run.
+- Breaking: `review` takes a JSON record (a file, or - for standard input) instead of free text. It is validated and tied to the commit that was really examined. A fail verdict or an open finding above info blocks `accept`. The new read-only `review-format` command prints the format with an example. The tester, reviewer and security profiles end their report with it. No frontmatter changed.
+- `start` keeps the finished task as `done-TICKET-TIME.json`, and `rework` takes an optional reason.
+- Checkpoint format 3: unfinished tasks started by this version are refused and left untouched by older versions until you update again. Finished tasks do not block alpha.4 to alpha.10. Tasks started by an older version finish under their old rules.
+- The display name is now Universal Agentic Engineering, UAE for short. Technical names keep the prefix `uaef`.
+- The project has an MIT licence.
+
 ## 6.0.0-alpha.10
 - New read-only `design` command: one shared interface guide, written in our own words from ideas in three public skill repositories (see docs/design-sources.md). No third-party code is included. It works outside a Git repository and creates no state.
 - /ua, /engineering and the developer, tester and reviewer profiles use it for tasks that change what people see or touch. The project's own design system wins, and the main session checks the rendered result in a local or test build, or reports it as not visually verified and accepts only after the owner agrees. It is guidance, not enforcement.
