@@ -112,7 +112,9 @@ Do not install project templates, change global settings or grant permissions.
   review ROLE SHA FILE (saved outside the checkout, or - for standard input), also a fail:
   never turn a fail into a pass or a finding into fixed or waived yourself. waived needs the
   owner's decision, fixed a re-check by that role. Never ask a reviewer to claim a commit they
-  did not examine. If required verification is unavailable, report the blocker. For defects
+  did not examine. On a task with policy gates or legacy, review takes a plain text summary and
+  any text counts as a pass: record only a genuine pass there, and use rework for a fail.
+  If required verification is unavailable, report the blocker. For defects
   use rework "REASON", fix, resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
   For an interface task, before accept also look at the rendered result yourself at phone and
   desktop width (simulator or device for native). Use a local or test build with test data and

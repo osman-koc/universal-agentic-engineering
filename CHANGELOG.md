@@ -3,7 +3,7 @@
 - An argument `{junit}` becomes a fresh JUnit report path outside the checkout, read and removed after the run.
 - Breaking: `review` takes a JSON record (a file, or - for standard input) instead of free text. It is validated and tied to the commit that was really examined. A fail verdict or an open finding above info blocks `accept`. The new read-only `review-format` command prints the format with an example. The tester, reviewer and security profiles end their report with it. No frontmatter changed.
 - `start` keeps the finished task as `done-TICKET-TIME.json`, and `rework` takes an optional reason.
-- Checkpoint format 3: unfinished tasks started by this version are refused and left untouched by older versions until you update again. Finished tasks do not block alpha.4 to alpha.10. Tasks started by an older version finish under their old rules.
+- Checkpoint format 3: older versions cannot continue an unfinished task started by this version until you update again (alpha.4 to alpha.6 can only abandon it). Finished tasks do not block alpha.4 to alpha.10. Tasks started by an older version finish under their old rules.
 - The display name is now Universal Agentic Engineering, UAE for short. Technical names keep the prefix `uaef`.
 - The project has an MIT licence.
 

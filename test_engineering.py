@@ -1689,7 +1689,10 @@ class EvidenceRules(unittest.TestCase):
             "Give the full review-format command line", "Record their JSON unchanged with review ROLE SHA FILE",
             "never turn a fail into a pass or a finding into fixed or waived yourself",
             "waived needs the owner's decision, fixed a re-check by that role.",
-            "Never ask a reviewer to claim a commit they did not examine."])
+            "Never ask a reviewer to claim a commit they did not examine.",
+            # The CLI cannot read a verdict there: any text satisfies accept, as before.
+            "On a task with policy gates or legacy, review takes a plain text summary and any text counts as a "
+            "pass: record only a genuine pass there, and use rework for a fail."])
         self.assert_rules(self.PROFILES, [
             "If the engineering.py review-format command is supplied, run it and end the report with that JSON.",
             "reviewed_sha is the commit you really had checked out",

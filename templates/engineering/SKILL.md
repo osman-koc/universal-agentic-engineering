@@ -41,7 +41,9 @@ Inspect actual output. Give the full review-format command line (same CLI) to th
 reviewer and security. Record their JSON unchanged with review ROLE SHA FILE (saved outside the
 checkout, or - for standard input), also a fail: never turn a fail into a pass or a finding into
 fixed or waived yourself. waived needs the owner's decision, fixed a re-check by that role. Never
-ask a reviewer to claim a commit they did not examine.
+ask a reviewer to claim a commit they did not examine. On a task with policy gates or legacy,
+review takes a plain text summary and any text counts as a pass: record only a genuine pass
+there, and use rework for a fail.
 For an interface task, look at the rendered result yourself at phone and desktop width
 (simulator or device for native) before accept. Use a local or test build with test data and
 the tools you already have. Do not install or download anything, and do not use production or a
