@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import io
 import json
@@ -1050,3 +1051,16 @@ class AgentEffort(unittest.TestCase):
         for name, effort in expected.items():
             lines = (BASE / "templates/agents" / name).read_text().split("\n")
             self.assertEqual(lines[4:6], ["model: sonnet", f"effort: {effort}"], name)
+
+
+class Licence(unittest.TestCase):
+    def test_mit_text_and_notice_in_the_scripts_that_are_copied_alone(self):
+        text = (BASE / "LICENSE").read_text()
+        self.assertTrue(text.startswith("MIT License\n\nCopyright (c) 2026 Osman Koc\n"))
+        self.assertIn("without restriction", text)
+        self.assertIn("[MIT](LICENSE)", (BASE / "README.md").read_text())
+        for name in ("engineering.py", "update.py", "install.py"):
+            with self.subTest(name=name):
+                source = (BASE / name).read_text()
+                self.assertIn("# SPDX-License-Identifier: MIT, Copyright (c) 2026 Osman Koc", source.split("\n")[:3])
+                self.assertTrue(ast.get_docstring(ast.parse(source)))

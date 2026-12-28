@@ -1,7 +1,8 @@
 # Design guide sources
 
 The interface guide printed by `engineering.py design` is written in our own words from ideas in
-three public skill repositories. No third-party code, hooks or scripts are included.
+three public skill repositories. No third-party code, hooks or scripts are included. No text was
+copied either, so the licences below do not conflict with the MIT licence of this repository.
 
 | Source repository | Commit | Licence | Copyright | Ideas used | Left out, and why |
 | --- | --- | --- | --- | --- | --- |

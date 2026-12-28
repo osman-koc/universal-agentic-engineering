@@ -1,4 +1,5 @@
 """Install /ua for the current Claude Code user."""
+# SPDX-License-Identifier: MIT, Copyright (c) 2026 Osman Koc
 import argparse
 import hashlib
 import json

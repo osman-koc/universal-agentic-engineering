@@ -1,4 +1,5 @@
 """Local engineering workflow. Python 3.10+, Git, no external dependencies."""
+# SPDX-License-Identifier: MIT, Copyright (c) 2026 Osman Koc
 import argparse
 import json
 import os

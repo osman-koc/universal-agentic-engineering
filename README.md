@@ -330,3 +330,7 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 Run `python3 -m unittest -v` from the toolkit root. Tests use temporary repositories and require no credentials. Include a regression test for changes to acceptance, review or recovery behavior.
 
 [CLI source](engineering.py) · [Tests](test_engineering.py) · [Logo](docs/assets/logo.svg) · [Report an issue](https://github.com/osman-koc/universal-agentic-engineering/issues)
+
+## License
+
+[MIT](LICENSE), Copyright (c) 2026 Osman Koc.
