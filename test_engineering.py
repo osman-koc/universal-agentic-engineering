@@ -758,6 +758,8 @@ class Workflow(unittest.TestCase):
             self.assertLess(len(result), 5000)
             self.assertIn("characters cut]", result)
             self.assertIn("Run review-format", result)  # the end of the message survives
+            if not isinstance(data, dict) or len(data) < 100:  # one name is cut on its own already
+                self.assertLess(len(result), 700)
         self.review(self.record(findings=[dict(severity="high", status="open", text=huge)]))
         result = self.run_new("accept")
         self.assertIn("tester: open high kkk", result.stderr)
