@@ -1116,6 +1116,14 @@ class Workflow(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "Windows ends the process without a signal")
     def test_junit_report_is_removed_after_an_interruption(self):
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number):
+                self.interrupt_report(number)
+                self.cli("abandon", "next case")
+                self.commit(f"after {number}")
+
+    def interrupt_report(self, number):
+        (self.root / ".git/started").unlink(missing_ok=True)
         code = ("import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); "
                 "pathlib.Path('.git/where').write_text(sys.argv[1]); pathlib.Path('.git/started').touch(); time.sleep(60)")
         self.candidate(command=[sys.executable, "-c", code, "{junit}"])
@@ -1126,11 +1134,29 @@ class Workflow(unittest.TestCase):
             time.sleep(0.05)
         where = Path((self.root / ".git/where").read_text())
         self.assertTrue(where.exists())
-        process.send_signal(signal.SIGTERM)
+        process.send_signal(number)
         self.assertNotEqual(process.wait(20), 0)
         self.assertFalse(where.parent.exists())
+        self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
         self.cli("gate", "--label", "fixture", "--reason", "x", *self.PASS, ok=False)  # interrupted: use rework
         self.cli("accept", ok=False)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no SIGHUP")
+    def test_an_ignored_hangup_stays_ignored(self):
+        code = ("import pathlib, time; pathlib.Path('.git/started').touch()\n"
+                "while not pathlib.Path('.git/go').exists(): time.sleep(0.05)")
+        self.candidate(command=[sys.executable, "-c", code])
+        process = subprocess.Popen([sys.executable, BASE / "engineering.py", "check", "--label", "fixture"],
+                                   cwd=self.root, stdout=subprocess.DEVNULL,
+                                   preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))  # as nohup does
+        deadline = time.time() + 20
+        while not (self.root / ".git/started").exists() and time.time() < deadline:
+            time.sleep(0.05)
+        process.send_signal(signal.SIGHUP)
+        time.sleep(0.2)
+        (self.root / ".git/go").touch()
+        self.assertEqual(process.wait(20), 0)
+        self.cli("accept")
 
     def test_junit_error_element_blocks_acceptance(self):
         self.candidate(gate="unit", command=self.JUNIT)
@@ -1569,6 +1595,36 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(self.done_files("T2"), [])
                 self.commit("after " + by)
 
+    def test_long_tickets_never_block_the_next_task(self):
+        ticket = "T" * 240
+        for step in ("finish", "abandon", "interrupted abandon"):
+            with self.subTest(step=step):
+                self.cli("start", ticket, "S", "low", "x", "--gate", "fixture")
+                self.cli("gate", "--label", "fixture", *self.CODE)
+                self.commit(step)
+                self.cli("submit")
+                self.assertEqual(self.state()["task"]["ticket"], ticket)
+                if step == "finish":
+                    self.check()
+                    self.cli("accept")
+                    self.cli("start", "T2", "S", "low", "x", "--gate", "a")
+                    self.cli("abandon", "next case")
+                    saved = self.done_files("T" * 100)
+                else:
+                    if step == "interrupted abandon":  # as alpha.10 leaves it when the move fails
+                        data = json.loads(self.path.read_text())
+                        data["task"]["abandoned"] = "first reason"
+                        self.path.write_text(json.dumps(data))
+                    self.cli("abandon", "x")
+                    saved = sorted((self.root / ".git/uaef").glob("abandoned-TTT*.json"),
+                                   key=lambda p: int(p.stem.rsplit("-", 1)[1]))[-1:]
+                self.assertEqual(len(saved), 1)
+                self.assertLess(len(saved[0].name), 143)  # the shortest limit of a common file system
+                task = json.loads(saved[0].read_text())["task"]
+                self.assertEqual((task["ticket"], task.get("abandoned")),
+                                 (ticket, {"finish": None, "abandon": "x"}.get(step, "first reason")))
+                self.assertFalse(self.path.exists())
+
     def test_interrupted_start_loses_nothing(self):
         self.stage("done")
         before = self.path.read_bytes()
@@ -1894,11 +1950,12 @@ class EvidenceRules(unittest.TestCase):
 class Licence(unittest.TestCase):
     def test_mit_text_and_notice_in_the_scripts_that_are_copied_alone(self):
         text = (BASE / "LICENSE").read_text()
+        copyright = "Copyright (c) 2026 Osman Koc"
         self.assertTrue(text.startswith("MIT License\n\nCopyright (c) 2026 Osman Koc\n"))
         self.assertIn("without restriction", text)
         self.assertIn("[MIT](LICENSE)", (BASE / "README.md").read_text())
         for name in ("engineering.py", "update.py", "install.py"):
             with self.subTest(name=name):
                 source = (BASE / name).read_text()
-                self.assertIn("# SPDX-License-Identifier: MIT, Copyright (c) 2026 Osman Koc", source.split("\n")[:3])
+                self.assertEqual(source.split("\n")[1:3], ["# SPDX-License-Identifier: MIT", "# " + copyright])
                 self.assertTrue(ast.get_docstring(ast.parse(source)))

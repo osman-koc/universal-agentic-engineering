@@ -1,5 +1,6 @@
 """Personal /ua lifecycle. Release assets contain only fixed, reviewed file names."""
-# SPDX-License-Identifier: MIT, Copyright (c) 2026 Osman Koc
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Osman Koc
 import argparse
 import hashlib
 import json
@@ -300,7 +301,8 @@ def run(root, args):
     disclose(old, package)
     if command == "rollback" and format_of(package) < format_of(old):
         print("Unfinished tasks saved by this version stay locked in the older version until you update "
-              "again. Finished tasks do not block it. Nothing is lost.")
+              "again and are kept untouched. A finished task does not block it, but its next start replaces "
+              "the finished checkpoint, so copy uaef/checkpoint.json from the Git directory first if you need it.")
     try:
         path = state / "install-id"
         if path.exists():

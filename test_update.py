@@ -553,7 +553,10 @@ class Updates(unittest.TestCase):
         u.save(self.state / "previous.json", previous)
         preview = self.call("rollback")
         self.assertIn("Unfinished tasks saved by this version stay locked in the older version until you update "
-                      "again. Finished tasks do not block it. Nothing is lost.", preview)
+                      "again and are kept untouched. A finished task does not block it, but its next start replaces "
+                      "the finished checkpoint, so copy uaef/checkpoint.json from the Git directory first if you "
+                      "need it.", preview)
+        self.assertNotIn("Nothing is lost", preview)
         self.assertNotIn("abandon", preview)
         self.call("rollback", self.token("rollback"))
         u.verify(self.root, previous)
@@ -568,7 +571,7 @@ class Updates(unittest.TestCase):
         self.assertNotIn(lower, self.call("update"))
         preview = self.call("rollback")
         self.assertIn(lower, preview)
-        self.assertIn("nothing is lost".capitalize(), preview)
+        self.assertIn("copy uaef/checkpoint.json", preview)
         self.call("rollback", self.token("rollback"))
         u.verify(self.root, self.old)
 

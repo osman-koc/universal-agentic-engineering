@@ -118,8 +118,9 @@ they list frontmatter changes except `description`: added and removed tools for 
 key, and removed and added lines for any other key (model, isolation, hooks, permissionMode,
 mcpServers, allowed-tools, including multi-line values), then the other changed files.
 A rollback to a version with a lower checkpoint format also prints that unfinished tasks saved
-by this version stay locked in the older version until you update again, that finished tasks do
-not block it, and that nothing is lost.
+by this version stay locked in the older version until you update again and are kept untouched.
+A finished task does not block the older version, but its next `start` replaces the finished
+checkpoint: copy `uaef/checkpoint.json` from the Git directory first if you need it.
 When tools are added or other frontmatter changes, a `PERMISSIONS CHANGE` line asks you to
 review before confirming. A profile without a `tools` key inherits every tool, so removing
 the key widens access. The confirmed run prints the same disclosure again, and now also
@@ -299,27 +300,29 @@ profiles have no browser tools.
 | --- | --- |
 | Session interrupted | Run `resume` and compare the checkpoint with the branch, HEAD and working tree. |
 | A check failed or was interrupted | Run `rework "reason"`, fix the issue, commit, then `submit` and repeat the checks and reviews. |
-| A check could not start (typo) | Correct the command with `gate --label LABEL --reason TEXT PROGRAM ARG...` and run `check` again. No rework needed. |
+| A check could not start (typo) | Run `check` again with the same label and the corrected command. No rework needed. A locked gate needs `gate --label LABEL --reason TEXT PROGRAM ARG...` first. |
 | A locked command is wrong | The same `gate` command with a reason. After a failed or interrupted check run `rework` first. |
 | A branch or stale agent worktree exists | Use the `agent_branch` name from `status`. Inspect `agent_branches` and `git worktree list`. Never delete or reset them without the owner. |
 | Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence and the optional reason stay listed under `attempts` and no longer count. |
 | Wrong scope or risk, or task dropped | Run `abandon "reason"`, then `start` again. The old record moves to `abandoned-TICKET-TIME.json`. |
 | An older version says "Missing task or wrong branch" | An unfinished task saved by a newer version is locked against alpha.3 to alpha.6 on purpose. Update `/ua` again, or `abandon` it (alpha.3 has no abandon command, so update instead; evidence moves to `abandoned-TICKET-TIME.json`). |
-| Any command says "Checkpoint format 3 is not supported" | alpha.7 to alpha.10 refuse an unfinished task saved by alpha.11 or newer and leave it untouched. Update `/ua` again to finish or abandon it. A finished task does not block them. |
+| Any command says "Checkpoint format 3 is not supported" | alpha.7 to alpha.10 refuse an unfinished task saved by alpha.11 or newer and leave it untouched. Update `/ua` again to finish or abandon it. A finished task does not block them, but their next `start` replaces its checkpoint. |
 | Any command says the checkpoint is damaged | The file is truncated, empty, has a wrong-shaped field (any field the commands read, such as an unknown stage or a bad gate list) or is not a valid checkpoint. It was left untouched. Inspect it, or move it aside yourself. |
 | `Abandon was interrupted. Run abandon again.` | A crash hit during `abandon`. Run `abandon "reason"` again. The first reason is kept. |
 | `status` shows `policy: legacy` | The task predates gates. Only recorded checks count. Ask the owner for labels and run `adopt --gate LABEL`, or finish it as is. |
 | The updater says it cannot use `ua-state/install-id` | The file is not a regular file or unreadable. Nothing was changed. Remove it and preview again. |
 | Writer lock remains after a crash | The message names the process ID. Verify it is gone before removing the lock. |
 
-Run commands with `python3 "$CLI"` from the project root. The latest checkpoint and writer lock live under `$(git rev-parse --absolute-git-dir)/uaef/`. Starting the next task moves the finished checkpoint to `done-TICKET-TIME.json` in the same directory. If a crash hits in between, run `start` again. Keep long-term history in your issue tracker.
+Run commands with `python3 "$CLI"` from the project root. The latest checkpoint and writer lock live under `$(git rev-parse --absolute-git-dir)/uaef/`. Starting the next task moves the finished checkpoint to `done-TICKET-TIME.json` in the same directory (the names keep the first 100 characters of a long ticket). If a crash hits in between, run `start` again. Keep long-term history in your issue tracker.
 
 ## Limitations
 
 - **One active task per worktree.** Use one integration checkout. The CLI does not schedule agents, merge or deploy.
 - **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review. The record format proves completeness, not truth. Keep secrets out of criteria, commands and evidence.
 - **Gates are declared by the operator.** The CLI enforces that declared gates passed on the current commit with their locked commands. It cannot know that they are sufficient. A locked command does not stop anyone from weakening the script it calls or from choosing a weak command at the start.
-- **Commands are stored in the checkpoint.** Never put a secret in one. Read it from the environment inside the script.
+- **Commands are stored in the checkpoint.** Never put a secret in one. Read it from the environment inside the script. One typed by mistake stays in the record (amendments, `done-` and `abandoned-` files), and `status` and `accept` print it: rotate it.
+- **The checkpoint is trusted.** It is a local file that can be edited by hand.
+- **Windows runs programs differently.** `.cmd` and `.bat` programs go through cmd.exe although the CLI uses no shell. A bare program name, git included, may be found in the current directory. Run the CLI only in checkouts whose candidate you are ready to execute.
 - **Unfinished tasks need this version.** alpha.7 to alpha.10 refuse them, and alpha.3 to alpha.6 cannot act on them (alpha.4 to alpha.6 can still abandon them). Tasks saved by alpha.5 or alpha.6 and not yet touched by alpha.7 are still flat and are not protected against alpha.3 or alpha.4.
 - **Confirmation binds to bytes, not to a publisher.** Authenticity needs attestations (Roadmap). An update from alpha.6 itself still confirms by version only, because the old updater runs. Token freshness comes from the install ID. Only an older updater, which does not replace it, still relies on the modification time of `current.json` alone. After the update from alpha.7 the ID exists only from the first change made by alpha.8, and until then the modification time guards.
 - **Read-only roles are not enforced.** Reviewer and security have Bash. Their read-only role is an instruction plus missing edit tools.

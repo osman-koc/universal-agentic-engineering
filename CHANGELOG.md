@@ -1,9 +1,10 @@
 ## 6.0.0-alpha.11
 - Breaking: every gate has one locked command. After `start`, set it with `gate --label LABEL PROGRAM ARG...`. `submit` refuses gates without one, and `check --label LABEL` runs exactly the stored command. Changing it needs `--reason TEXT`: the old command, its results and the reason stay in the record, `accept` prints them, and the gate must run again. A failed or interrupted gate cannot be changed before `rework`. Every new check records its arguments.
 - An argument `{junit}` becomes a fresh JUnit report path outside the checkout, read and removed after the run.
-- Breaking: `review` takes a JSON record (a file, or - for standard input) instead of free text. It is validated and tied to the commit that was really examined. A fail verdict or an open finding above info blocks `accept`. The new read-only `review-format` command prints the format with an example. The tester, reviewer and security profiles end their report with it. No frontmatter changed.
+- Breaking: `review` takes a JSON record (a file, or - for standard input) instead of free text. It is validated and tied to the commit that was really examined. A fail verdict or an open finding above info blocks `accept`, which also prints findings marked waived and earlier failures on the same commit. The new read-only `review-format` command prints the format with an example. The tester, reviewer and security profiles end their report with it. No frontmatter changed.
 - `start` keeps the finished task as `done-TICKET-TIME.json`, and `rework` takes an optional reason.
-- Checkpoint format 3: older versions cannot continue an unfinished task started by this version until you update again (alpha.4 to alpha.6 can only abandon it). Finished tasks do not block alpha.4 to alpha.10. Tasks started by an older version finish under their old rules.
+- A ticket of more than about 220 characters no longer blocks `abandon`. A closed terminal (SIGHUP) no longer leaves the writer lock behind. Untrusted text in error messages is escaped and cut.
+- Checkpoint format 3: older versions cannot continue an unfinished task started by this version until you update again (alpha.4 to alpha.6 can only abandon it). Finished tasks do not block alpha.4 to alpha.10, but their next `start` replaces the finished checkpoint. Tasks started by an older version finish under their old rules.
 - The display name is now Universal Agentic Engineering, UAE for short. Technical names keep the prefix `uaef`.
 - The project has an MIT licence.
 

@@ -1,5 +1,6 @@
 """Local engineering workflow. Python 3.10+, Git, no external dependencies."""
-# SPDX-License-Identifier: MIT, Copyright (c) 2026 Osman Koc
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Osman Koc
 import argparse
 import contextlib
 import json
@@ -200,6 +201,13 @@ def acquire(lock):
 def interrupted(signum, _frame):
     # Raising lets subprocess.run stop the check and main release the lock.
     sys.exit(f"Interrupted by signal {signum}")
+
+
+def catch_signals():
+    signal.signal(signal.SIGTERM, interrupted)
+    hangup = getattr(signal, "SIGHUP", None)  # not on Windows
+    if hangup and signal.getsignal(hangup) != signal.SIG_IGN:  # ignored under nohup
+        signal.signal(hangup, interrupted)
 
 
 def envelope(task):
@@ -504,6 +512,11 @@ def save(state, task):
     os.replace(temp, state)
 
 
+def set_aside(state, kind, ticket):
+    """Move the checkpoint out of the way. A long ticket is cut in the name and complete in the file."""
+    os.replace(state, state.with_name(f"{kind}-{ticket[:100]}-{time.time_ns()}.json"))
+
+
 def check_gates(gates):
     require(gates and all(g and g == g.strip() for g in gates) and len(set(gates)) == len(gates),
             "Declare each required gate once with --gate LABEL, no blank labels")
@@ -764,7 +777,7 @@ def main():
     lock = directory / "writer.lock"
     reading = action in ("status", "resume")
     if not reading:
-        signal.signal(signal.SIGTERM, interrupted)
+        catch_signals()
         acquire(lock)
     try:
         task = load(state)
@@ -787,7 +800,7 @@ def main():
             require(args.reason.strip(), "Provide a reason")
             # Moved aside, so older versions can also start the next task.
             save(state, dict(task, abandoned=task.get("abandoned", args.reason)))
-            os.replace(state, directory / f"abandoned-{task['ticket']}-{time.time_ns()}.json")
+            set_aside(state, "abandoned", task["ticket"])
             print(task["ticket"], "abandoned")
             return
         require(branch, "Detached HEAD. Switch to a branch first")
@@ -802,7 +815,7 @@ def main():
                     "Ticket cannot form a valid branch name")
             check_gates(args.gate)
             if task:  # the finished one stays readable
-                os.replace(state, directory / f"done-{task['ticket']}-{time.time_ns()}.json")
+                set_aside(state, "done", task["ticket"])
             task = dict(ticket=args.ticket, criteria=args.criteria, branch=branch,
                         base=head, stage="active", risk=args.risk, size=args.size,
                         roles=route(args.size, args.risk), gates=args.gate, commands={})
