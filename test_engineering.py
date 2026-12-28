@@ -806,7 +806,8 @@ class Workflow(unittest.TestCase):
         self.candidate("medium")
         self.cli("gate", "--label", "fixture", "--reason", "r" * 5000, *long)
         self.cli("check", "--label", "fixture")
-        self.review(self.record(findings=[dict(severity="high", status="open", text="o" * 5000)]))
+        self.review(self.record(findings=[dict(severity="low", status="open", text="o" * 5000),
+                                          dict(severity="critical", status="open", text="worst")]))
         self.review(self.record(findings=[dict(severity="low", status=status, text="t" * 5000, note="n")
                                           for status in ("waived", "tracked")]))
         result = self.run_new("accept")
@@ -816,6 +817,7 @@ class Workflow(unittest.TestCase):
         for line in lines:
             self.assertIn("characters cut]", line)
             self.assertIn("status shows the full text", line)
+        self.assertIn("same content: open critical worst; open low ooo", result.stderr)
         amended = next(line for line in lines if "Changed command" in line)
         self.assertIn(json.dumps(self.CODE), amended)
         self.assertIn(json.dumps(long), amended)
