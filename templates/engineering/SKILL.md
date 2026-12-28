@@ -43,7 +43,7 @@ checkout, or - for standard input), also a fail: never turn a fail into a pass o
 fixed or waived yourself. waived needs the owner's decision, fixed a re-check by that role. A
 report that already contains waived is no approval: ask the owner about that finding before
 recording it. If the owner did not decide it, send the report back to that role to set it to
-open. Never ask a reviewer to claim a commit they did not examine. On a task with policy gates or legacy,
+open. For tracked, check that the tracking item exists. Never ask a reviewer to claim a commit they did not examine. On a task with policy gates or legacy,
 review takes a plain text summary and any text counts as a pass: record only a genuine pass
 there, and use rework for a fail.
 For an interface task, look at the rendered result yourself at phone and desktop width

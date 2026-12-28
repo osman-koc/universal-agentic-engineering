@@ -327,20 +327,28 @@ def locked(root, operation):
     state = safe(root, "ua-state")
     state.mkdir(parents=True, exist_ok=True)
     lock = state / "writer.lock"
-    try:
-        with lock.open("x", encoding="utf8") as stream:
-            stream.write(str(os.getpid()))
-    except FileExistsError:
-        raise ValueError(f"Another /ua maintenance command is running. If not, remove {lock}") from None
-    stop = lambda signum, _frame: sys.exit(f"Interrupted by signal {signum}")
-    signal.signal(signal.SIGTERM, stop)
     hangup = getattr(signal, "SIGHUP", None)  # not on Windows
+
+    def stop(signum, _frame):
+        # Nothing may stop the restore and the release of the lock.
+        for number in filter(None, (signal.SIGTERM, hangup)):
+            signal.signal(number, signal.SIG_IGN)
+        sys.exit(f"Interrupted by signal {signum}")
+    signal.signal(signal.SIGTERM, stop)
     if hangup and signal.getsignal(hangup) != signal.SIG_IGN:  # ignored under nohup
         signal.signal(hangup, stop)
+    mine = False  # another command's lock is never removed
     try:
+        try:
+            with lock.open("x", encoding="utf8") as stream:
+                mine = True
+                stream.write(str(os.getpid()))
+        except FileExistsError:
+            raise ValueError(f"Another /ua maintenance command is running. If not, remove {lock}") from None
         operation()
     finally:
-        lock.unlink()
+        if mine:
+            lock.unlink()
 
 
 if __name__ == "__main__":

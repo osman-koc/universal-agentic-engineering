@@ -385,8 +385,10 @@ class Workflow(unittest.TestCase):
     def test_isolation_not_restricted_while_files_are_writable(self):
         wt = self.root.parent / (self.root.name + "-wt")
         self.git("worktree", "add", "-q", str(wt), "-b", "agent")
+        self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
         tool = self.root.parent / (self.root.name + "-tool")
         tool.mkdir()
+        self.addCleanup(shutil.rmtree, tool, ignore_errors=True)
         shutil.copy(BASE / "engineering.py", tool)
         locked = [self.root, self.root / ".git" / "hooks", self.root / ".git" / "config", tool]
         modes = {p: p.stat().st_mode for p in locked}
@@ -764,6 +766,61 @@ class Workflow(unittest.TestCase):
         result = self.run_new("accept")
         self.assertIn("tester: open high kkk", result.stderr)
         self.assertLess(len(result.stderr), 5000)
+
+    def test_a_message_is_cut_once_after_escaping(self):
+        shown = engineering.failure("\u202e" * 5000)  # six characters each when escaped
+        self.assertIn(f" [{30000 - 3500} characters cut] ", shown)
+        self.assertEqual(len(shown), 3500 + len(f" [{30000 - 3500} characters cut] "))
+        self.assertEqual(engineering.failure("x" * 3500), "x" * 3500)
+        self.candidate("medium")
+        self.check()
+        finding = dict(severity="low", status="open", text="x" + "\u202e" * 20)
+        self.review(self.record(findings=[finding] * 100))
+        full = "Reviews not passed (100): " + "; ".join(["tester: open low x" + "\\u202e" * 20] * 100)
+        stderr = self.run_new("accept").stderr
+        self.assertIn(f" [{len(full) - 3500} characters cut] ", stderr)
+        self.assertEqual(stderr.count("characters cut"), 1)
+        self.assertLess(len(stderr), 3600)
+
+    def test_blockers_start_with_the_worst(self):
+        self.candidate("high")
+        self.check()
+        found = lambda level, text: dict(severity=level, status="open", text=text)
+        self.review(self.record(findings=[found("low", f"minor {n} " + "x" * 90) for n in range(60)]
+                                + [found("critical", "worst"), found("medium", "middling")]
+                                + [found("low", f"minor {n} " + "x" * 90) for n in range(60)]))
+        stderr = self.run_new("accept").stderr
+        self.assertTrue(stderr.startswith("Reviews not passed (123): security: missing; tester: open critical worst; "
+                                          "tester: open medium middling; tester: open low minor 0 "), stderr[:300])
+        self.review(self.record("security", verdict="fail", findings=[found("high", "hole")]), role="security")
+        self.review(self.record(findings=[found("critical", "y" * 5000), found("critical", "worst"),
+                                          found("critical", "z" * 5000)]))
+        stderr = self.run_new("accept").stderr
+        self.assertTrue(stderr.startswith("Reviews not passed (5): security: verdict fail; tester: open critical yyy"))
+        self.assertIn("; tester: open critical worst; ", stderr)  # a long finding is cut on its own
+        self.assertTrue(stderr.endswith("; security: open high hole\n"), stderr[-100:])
+        self.assertEqual(stderr.count("characters cut]"), 2)
+
+    def test_accept_warnings_are_bounded_but_keep_the_commands(self):
+        long = [sys.executable, "-c", "pass  # " + "c" * 5000]
+        self.candidate("medium")
+        self.cli("gate", "--label", "fixture", "--reason", "r" * 5000, *long)
+        self.cli("check", "--label", "fixture")
+        self.review(self.record(findings=[dict(severity="high", status="open", text="o" * 5000)]))
+        self.review(self.record(findings=[dict(severity="low", status=status, text="t" * 5000, note="n")
+                                          for status in ("waived", "tracked")]))
+        result = self.run_new("accept")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stderr.strip().split("\n")
+        self.assertEqual(len(lines), 4)
+        for line in lines:
+            self.assertIn("characters cut]", line)
+            self.assertIn("status shows the full text", line)
+        amended = next(line for line in lines if "Changed command" in line)
+        self.assertIn(json.dumps(self.CODE), amended)
+        self.assertIn(json.dumps(long), amended)
+        for line in lines:
+            self.assertLess(len(line), 2500 + (len(amended) if line is amended else 0))
 
     def test_deeply_nested_checkpoint_is_damaged(self):
         self.stage("review")
@@ -1143,6 +1200,24 @@ class Workflow(unittest.TestCase):
         self.cli("gate", "--label", "fixture", "--reason", "x", *self.PASS, ok=False)  # interrupted: use rework
         self.cli("accept", ok=False)
 
+    @unittest.skipIf(sys.platform == "win32", "Windows ends the process without a signal")
+    def test_a_second_signal_does_not_interrupt_the_cleanup(self):
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import engineering; from pathlib import Path\n"
+                "engineering.catch_signals()\n"
+                "try:\n    Path('started').touch(); time.sleep(60)\n"
+                "finally:\n    Path('cleaning').touch(); time.sleep(0.4); Path('cleaned').touch()")
+        for pair in [(signal.SIGTERM, signal.SIGHUP), (signal.SIGHUP, signal.SIGTERM), (signal.SIGTERM, signal.SIGTERM)]:
+            with self.subTest(signals=pair), tempfile.TemporaryDirectory() as directory:
+                process = subprocess.Popen([sys.executable, "-I", "-c", code, str(BASE)], cwd=directory,
+                                           stderr=subprocess.DEVNULL)
+                for number, name in zip(pair, ("started", "cleaning")):
+                    deadline = time.time() + 20
+                    while not Path(directory, name).exists() and time.time() < deadline:
+                        time.sleep(0.02)
+                    process.send_signal(number)
+                self.assertEqual(process.wait(20), 1)
+                self.assertTrue(Path(directory, "cleaned").exists())
+
     @unittest.skipIf(sys.platform == "win32", "Windows has no SIGHUP")
     def test_an_ignored_hangup_stays_ignored(self):
         code = ("import pathlib, time; pathlib.Path('.git/started').touch()\n"
@@ -1232,7 +1307,7 @@ class Workflow(unittest.TestCase):
         head = self.git("rev-parse", "HEAD")
         finding = dict(severity="low", status="open", text="x")
         command = dict(command="x", exit=0, result="ok")
-        blank = ["", " \n", "\u200b\u202e", "\u3164\u2800\u115f\u1160\uffa0 ", 1, None, ["x"]]
+        blank = ["", " \n", "\u200b\u202e", "\u3164\u2800\u115f\u1160\uffa0 ", "\ufe0f", "\u034f", "\u17b4", "\u0301", 1, None, ["x"]]
         proofs = [None, "x", {}, dict(method="base"), dict(method="other", detail="x"), dict(method="base", detail=" "),
                   dict(method=["base"], detail="x"), dict(method="base", detail="x", more=1)]
         table = {
@@ -1363,12 +1438,14 @@ class Workflow(unittest.TestCase):
                       result.stderr)
         self.assertNotIn("Waived by the owner", result.stderr)
         self.assertIn("owner said\\x07 ok", result.stderr)
-        # One line for the waived finding and one for each of the five replaced records.
+        self.assertIn("Marked tracked in the tester record, tracking item not verified by this tool: medium sample:1: leak",
+                      result.stderr)
+        # One line for the waived and the tracked finding and one for each of the five replaced records.
         lines = result.stderr.strip().split("\n")
-        self.assertEqual(sum(line.startswith("Replaced tester record on this commit: ") for line in lines), 5)
-        self.assertEqual(len(lines), 6)
+        self.assertEqual(sum(line.startswith("Replaced tester record on the same content: ") for line in lines), 5)
+        self.assertEqual(len(lines), 7)
         for part in ["verdict fail", "open critical sample:1: leak", "open low sample:1: leak"]:
-            self.assertIn("Replaced tester record on this commit: " + part, result.stderr)
+            self.assertIn("Replaced tester record on the same content: " + part, result.stderr)
         data = json.loads(self.path.read_text())
         self.assertEqual((data["format"], data["task"]["reviews"]), (2, {"tester": "pass"}))
         self.assertEqual(json.loads(self.old_cli("alpha10", "status").stdout)["task"]["reviews"], {"tester": "pass"})
@@ -1394,9 +1471,29 @@ class Workflow(unittest.TestCase):
         result = self.run_new("accept")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted(result.stderr.strip().split("\n")), [
-            "Earlier attempt on this commit: check fixture failed with exit 4",
-            "Earlier attempt on this commit: check fixture was interrupted",
-            "Replaced tester record on this commit: verdict fail"])
+            "Earlier attempt on the same content: check fixture did not pass",
+            "Earlier attempt on the same content: check fixture failed with exit 4",
+            "Replaced tester record on the same content: verdict fail"])
+
+    def test_an_empty_commit_does_not_hide_an_earlier_failure(self):
+        self.candidate("medium")
+        self.check(4)
+        waived = dict(severity="high", status="waived", text="hole", note="owner")
+        self.review(self.record(verdict="fail", findings=[waived]))
+        self.cli("rework")
+        self.git("commit", "-q", "--allow-empty", "-m", "same content")
+        self.cli("submit")
+        self.check()
+        self.review(self.record())
+        data = json.loads(self.path.read_text())
+        lost = dict(data["task"]["attempts"][0], sha="0" * 40)  # its commit no longer exists
+        data["task"]["attempts"] += [lost, {key: value for key, value in lost.items() if key != "sha"}]
+        self.path.write_text(json.dumps(data))
+        result = self.run_new("accept")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.strip().split("\n"), [
+            "Earlier attempt on the same content: check fixture failed with exit 4",
+            "Replaced tester record on the same content: verdict fail; marked waived: high hole"])
 
     def test_accept_is_quiet_about_an_attempt_on_another_commit(self):
         self.candidate("medium")
@@ -1459,14 +1556,18 @@ class Workflow(unittest.TestCase):
             self.assertIn(part, result.stderr)
 
     def test_review_may_name_files_that_only_the_examined_commit_has(self):
+        (self.root / "gone").write_text("a\nb\nc")
+        self.git("add", "gone")
         self.commit("one\ntwo\nthree")
         self.cli("start", "T1", "M", "medium", "x", "--gate", "fixture")
         self.cli("gate", "--label", "fixture", *self.PASS)
+        self.git("rm", "-q", "gone")
         self.commit("one")
         candidate = self.git("rev-parse", "HEAD")
         self.git("switch", "-qc", "tests")
         (self.root / "added").write_text("a\nb")
-        self.git("add", "added")
+        (self.root / "gone").write_text("a")
+        self.git("add", "added", "gone")
         self.commit("one\ntwo")
         examined = self.git("rev-parse", "HEAD")
         self.git("switch", "-q", "main")
@@ -1482,6 +1583,9 @@ class Workflow(unittest.TestCase):
         self.review(record("sample", 1))
         self.review(record("sample", 2), ok=False)  # the candidate counts first
         self.review(record("added", 1, candidate), ok=False)
+        self.review(record("gone", 1))
+        self.review(record("gone", 2), ok=False)  # the examined commit counts before the task base
+        self.review(record("gone", 3, candidate))
 
     def test_review_of_an_unrelated_commit_is_named(self):
         self.commit("task base")
@@ -1494,6 +1598,15 @@ class Workflow(unittest.TestCase):
         self.git("switch", "-q", "main")
         note = f"The tester record examined {side}, which does not descend from the task base"
         self.assertIn(note, self.review(self.record(reviewed_sha=side, delta="nothing")))
+        good = self.path.read_bytes()
+        data = json.loads(good)
+        data["task"]["review_records"]["tester"][0]["reviewed_sha"] = "0" * 40  # no longer in the repository
+        self.path.write_text(json.dumps(data))
+        stderr = self.run_new("accept").stderr
+        self.assertIn(f"The tester record examined {'0' * 40}. Git cannot check now whether it descends from the task base",
+                      stderr)
+        self.assertNotIn("does not descend", stderr)
+        self.path.write_bytes(good)
         self.assertIn(note, self.run_new("accept").stderr)
 
     def test_line_counts_are_read_once_per_file(self):
@@ -1927,6 +2040,7 @@ class EvidenceRules(unittest.TestCase):
             "Never ask a reviewer to claim a commit they did not examine.",
             "A report that already contains waived is no approval: ask the owner about that finding before "
             "recording it. If the owner did not decide it, send the report back to that role to set it to open.",
+            "For tracked, check that the tracking item exists.",
             # The CLI cannot read a verdict there: any text satisfies accept, as before.
             "On a task with policy gates or legacy, review takes a plain text summary and any text counts as a "
             "pass: record only a genuine pass there, and use rework for a fail."])

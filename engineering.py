@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def require(ok, message):
 
 def filled(text):
     """True when the text shows at least one visible character."""
-    return any(char.isprintable() and not char.isspace() and char not in BLANK for char in text)
+    return any(unicodedata.category(char)[0] in "LNPS" and char not in BLANK for char in text)
 
 
 def esc(text):
@@ -53,7 +54,7 @@ def brief(text, start=200, end=100):
 
 def failure(message):
     """Every error message leaves here: one escaped line of bounded length."""
-    return brief(esc(brief(str(message), 3000, 500)), 3000, 500)
+    return brief(esc(str(message)), 3000, 500)
 
 
 class Parser(argparse.ArgumentParser):
@@ -61,8 +62,11 @@ class Parser(argparse.ArgumentParser):
         super().error(failure(message))
 
 
-def warn(text):
-    print(esc(text), file=sys.stderr)
+def warn(text, whole=""):
+    """One bounded line on stderr. The second part is never cut."""
+    line = esc(text)
+    short = brief(line, 1500, 500)
+    print(short + " (status shows the full text)" * (short != line) + esc(whole), file=sys.stderr)
 
 
 def route(size, risk):
@@ -199,7 +203,10 @@ def acquire(lock):
 
 
 def interrupted(signum, _frame):
-    # Raising lets subprocess.run stop the check and main release the lock.
+    # Raising lets subprocess.run stop the check and main release the lock. Nothing stops that cleanup.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
     sys.exit(f"Interrupted by signal {signum}")
 
 
@@ -316,8 +323,11 @@ def ancestry(first, second):
 
 
 def warn_unrelated(role, record, task):
-    if ancestry(task["base"], record["reviewed_sha"]) != 0:
-        warn(f"The {role} record examined {record['reviewed_sha']}, which does not descend from the task base")
+    code = ancestry(task["base"], record["reviewed_sha"])
+    if code:
+        warn(f"The {role} record examined {record['reviewed_sha']}" + (
+            ", which does not descend from the task base" if code == 1
+            else ". Git cannot check now whether it descends from the task base"))
 
 
 def read_review(role, source, task):
@@ -357,10 +367,10 @@ def finding_text(item):
 
 
 def record_problems(record):
-    """What in one review record blocks acceptance."""
-    return ["verdict fail"] * (record["verdict"] != "pass") + [
-        "open " + brief(finding_text(item)) for item in record["findings"]
-        if item["status"] == "open" and item["severity"] != "info"]
+    """(rank, text) of what in one review record blocks acceptance, the worst first."""
+    return [(-1, "verdict fail")] * (record["verdict"] != "pass") + sorted(
+        ((SEVERITIES.index(item["severity"]), "open " + finding_text(item)) for item in record["findings"]
+         if item["status"] == "open" and item["severity"] != "info"), key=lambda problem: problem[0])
 
 
 def review_blockers(task):
@@ -369,26 +379,35 @@ def review_blockers(task):
     for role in sorted(set(task["roles"]) - {"developer", "direct"}):
         records = task["review_records"].get(role)
         if not records:
-            found.append(f"{role}: missing")
+            found.append((-1, f"{role}: missing"))
             continue
-        found += [f"{role}: {problem}" for problem in record_problems(records[-1])]
-    return found
+        found += [(rank, f"{role}: {brief(problem)}") for rank, problem in record_problems(records[-1])]
+    return [problem for _, problem in sorted(found, key=lambda item: item[0])]
+
+
+def tree_of(commit):
+    """The content of a commit, or nothing when it cannot be read."""
+    return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}"],
+                          text=True, capture_output=True).stdout.strip()
 
 
 def warn_history(task):
-    """Failures on this very commit that no longer count, so acceptance never hides them."""
+    """Failures on this very content that no longer count, so acceptance never hides them."""
+    content = tree_of(task["sha"])
     records = [(role, row) for role, rows in task["review_records"].items() for row in rows[:-1]]
     for attempt in task.get("attempts", []):
-        if attempt.get("sha") != task["sha"]:
+        if attempt.get("sha") != task["sha"] and tree_of(attempt.get("sha", "")) != content:
             continue
         records += [(role, row) for role, rows in attempt.get("review_records", {}).items() for row in rows]
         for c in attempt.get("checks", []):
             if c["exit"] != 0 and c.get("started", True):
-                warn(f"Earlier attempt on this commit: check {c['suite']} "
-                     + ("was interrupted" if c["exit"] is None else f"failed with exit {c['exit']}"))
+                warn(f"Earlier attempt on the same content: check {c['suite']} "
+                     + ("did not pass" if c["exit"] is None else f"failed with exit {c['exit']}"))
     for role, row in records:
-        if record_problems(row):
-            warn(f"Replaced {role} record on this commit: " + "; ".join(record_problems(row)))
+        problems = [problem for _, problem in record_problems(row)] + [
+            "marked waived: " + finding_text(item) for item in row["findings"] if item["status"] == "waived"]
+        if problems:
+            warn(f"Replaced {role} record on the same content: " + "; ".join(problems))
 
 
 def strings(value):
@@ -933,20 +952,21 @@ def main():
                             + ". Rerun an unstarted check or use rework.")
                     if "commands" in task:
                         blockers = review_blockers(task)
-                        require(not blockers, "Reviews not passed: " + "; ".join(blockers))
+                        require(not blockers, f"Reviews not passed ({len(blockers)}): " + "; ".join(blockers))
                     else:
                         required = set(task["roles"]) - {"developer", "direct"}
                         require(required <= task["reviews"].keys(), "Missing review")
                     for a in task.get("amendments", []):
-                        warn(f"Changed command of gate {a['label']} ({a['stage']}): {a['reason']}. "
-                             + " -> ".join(json.dumps(a[key], ensure_ascii=False) for key in ("old", "new")))
+                        warn(f"Changed command of gate {a['label']} ({a['stage']}): {a['reason']}.",
+                             " " + " -> ".join(json.dumps(a[key], ensure_ascii=False) for key in ("old", "new")))
                     if "commands" in task:
                         warn_history(task)
                     for role, records in task.get("review_records", {}).items():
                         last = records[-1]
                         for item in last["findings"]:
-                            if item["status"] == "waived":
-                                warn(f"Marked waived in the {role} record, owner decision not verified by this tool: "
+                            unverified = dict(waived="owner decision", tracked="tracking item").get(item["status"])
+                            if unverified:
+                                warn(f"Marked {item['status']} in the {role} record, {unverified} not verified by this tool: "
                                      f"{finding_text(item)}. {item['note']}")
                         if "delta_files" in last:
                             warn_unrelated(role, last, task)

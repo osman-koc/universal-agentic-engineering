@@ -603,6 +603,46 @@ class Updates(unittest.TestCase):
                 self.assertEqual(process.wait(20) == 0, ignored)
                 self.assertFalse(lock.exists())
 
+    @unittest.skipIf(sys.platform == "win32", "Windows ends the process without a signal")
+    def test_a_second_signal_does_not_interrupt_the_restore(self):
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import update as u; from pathlib import Path\n"
+                "root = Path(sys.argv[2])\n"
+                "def operation():\n"
+                "    try:\n        (root / 'started').touch(); time.sleep(60)\n"
+                "    finally:\n        (root / 'cleaning').touch(); time.sleep(0.4); (root / 'cleaned').touch()\n"
+                "u.locked(root, operation)")
+        for pair in [(signal.SIGTERM, signal.SIGHUP), (signal.SIGHUP, signal.SIGTERM), (signal.SIGHUP, signal.SIGHUP)]:
+            with self.subTest(signals=pair):
+                for name in ("started", "cleaning", "cleaned"):
+                    (self.root / name).unlink(missing_ok=True)
+                process = subprocess.Popen([sys.executable, "-I", "-c", code, str(Path(u.__file__).parent), str(self.root)],
+                                           stderr=subprocess.DEVNULL)
+                for number, name in zip(pair, ("started", "cleaning")):
+                    deadline = time.time() + 20
+                    while not (self.root / name).exists() and time.time() < deadline:
+                        time.sleep(0.02)
+                    process.send_signal(number)
+                self.assertEqual(process.wait(20), 1)
+                self.assertTrue((self.root / "cleaned").exists())
+                self.assertFalse((self.state / "writer.lock").exists())
+
+    def test_a_signal_around_the_lock_removes_only_the_own_lock(self):
+        lock = self.state / "writer.lock"
+        with patch.object(u.signal, "signal", side_effect=lambda *_: self.assertFalse(lock.exists())) as handlers:
+            u.locked(self.root, lambda: self.assertTrue(lock.exists()))
+        self.assertTrue(handlers.called)  # before the lock was created
+        self.assertFalse(lock.exists())
+        with patch.object(u.signal, "signal"), patch.object(u.os, "getpid", side_effect=SystemExit), \
+                self.assertRaises(SystemExit):
+            u.locked(self.root, self.fail)  # stopped while the own lock is written
+        self.assertFalse(lock.exists())
+        lock.write_text("123")
+        with patch.object(u.signal, "signal"), self.assertRaisesRegex(ValueError, "Another /ua maintenance"):
+            u.locked(self.root, self.fail)
+        with patch.object(u.signal, "signal", side_effect=SystemExit), self.assertRaises(SystemExit):
+            u.locked(self.root, self.fail)  # stopped before the lock was tried
+        self.assertEqual(lock.read_text(), "123")
+
     def test_versions_accept_ascii_digits_only(self):
         for tag in ["v6.0.0-alpha.1\u0667", "6.0.0-alpha.\u0667", "\u0666.0.0", "6.\u0660.0", "6.0.0-alpha.1\n"]:
             with self.subTest(tag=tag), self.assertRaises(ValueError):
