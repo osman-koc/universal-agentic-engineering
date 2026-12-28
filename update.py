@@ -197,6 +197,20 @@ def verify(root, bundle):
         require(target.is_file() and target.read_bytes() == content.encode(), f"Local change: {name}")
 
 
+def ignore_signals():
+    """Nothing may stop a restore or the release of the lock."""
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        if hasattr(signal, name):  # no SIGHUP on Windows
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+
+
+def interrupted(signum, _frame):
+    ignore_signals()
+    if signum == signal.SIGINT:
+        raise KeyboardInterrupt
+    sys.exit(f"Interrupted by signal {signum}")
+
+
 def apply(root, files):
     for name in FILES:
         path = safe(root, name)
@@ -232,6 +246,7 @@ def replace(root, old, new):
         else:
             (state / "current.json").unlink()
     except BaseException:  # an interrupt must not leave a half-installed bundle
+        ignore_signals()
         apply(root, old["files"] if old else None)
         if prior is None:
             previous.unlink(missing_ok=True)
@@ -327,16 +342,10 @@ def locked(root, operation):
     state = safe(root, "ua-state")
     state.mkdir(parents=True, exist_ok=True)
     lock = state / "writer.lock"
-    hangup = getattr(signal, "SIGHUP", None)  # not on Windows
-
-    def stop(signum, _frame):
-        # Nothing may stop the restore and the release of the lock.
-        for number in filter(None, (signal.SIGTERM, hangup)):
-            signal.signal(number, signal.SIG_IGN)
-        sys.exit(f"Interrupted by signal {signum}")
-    signal.signal(signal.SIGTERM, stop)
-    if hangup and signal.getsignal(hangup) != signal.SIG_IGN:  # ignored under nohup
-        signal.signal(hangup, stop)
+    signal.signal(signal.SIGTERM, interrupted)
+    for number in filter(None, (signal.SIGINT, getattr(signal, "SIGHUP", None))):
+        if signal.getsignal(number) != signal.SIG_IGN:  # ignored under nohup or in a shell job
+            signal.signal(number, interrupted)
     mine = False  # another command's lock is never removed
     try:
         try:

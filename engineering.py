@@ -18,6 +18,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 FORMAT = 3
 TICKET = re.compile(r"[A-Za-z0-9._-]+")
+FULL_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 LOCKED = "locked: finish with /ua 6.0.0-alpha.7 or newer, or abandon"
 LOCKED_COMMANDS = "locked: finish with /ua 6.0.0-alpha.11 or newer, or abandon"
 REPORT = "{junit}"  # in a stored argument: the path of a fresh JUnit report
@@ -66,7 +67,7 @@ def warn(text, whole=""):
     """One bounded line on stderr. The second part is never cut."""
     line = esc(text)
     short = brief(line, 1500, 500)
-    print(short + " (status shows the full text)" * (short != line) + esc(whole), file=sys.stderr)
+    print(short + " (status shows the full text)" * (" characters cut] " in short) + esc(whole), file=sys.stderr)
 
 
 def route(size, risk):
@@ -204,17 +205,19 @@ def acquire(lock):
 
 def interrupted(signum, _frame):
     # Raising lets subprocess.run stop the check and main release the lock. Nothing stops that cleanup.
-    for name in ("SIGTERM", "SIGHUP"):
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.SIG_IGN)
+    if signum == signal.SIGINT:
+        raise KeyboardInterrupt
     sys.exit(f"Interrupted by signal {signum}")
 
 
 def catch_signals():
     signal.signal(signal.SIGTERM, interrupted)
-    hangup = getattr(signal, "SIGHUP", None)  # not on Windows
-    if hangup and signal.getsignal(hangup) != signal.SIG_IGN:  # ignored under nohup
-        signal.signal(hangup, interrupted)
+    for number in filter(None, (signal.SIGINT, getattr(signal, "SIGHUP", None))):  # no SIGHUP on Windows
+        if signal.getsignal(number) != signal.SIG_IGN:  # ignored under nohup or in a shell job
+            signal.signal(number, interrupted)
 
 
 def envelope(task):
@@ -252,7 +255,7 @@ def check_review(role, data):
            + ["test_proof"] * (role == "tester"), ["delta"])
     choice(data, "verdict", ("pass", "fail"))
     text(data, "reviewed_sha")
-    require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data["reviewed_sha"]), "reviewed_sha must be a full commit SHA")
+    require(FULL_ID.fullmatch(data["reviewed_sha"]), "reviewed_sha must be a full commit SHA")
     if "delta" in data:
         text(data, "delta")
     for key in ("checked", "files"):
@@ -396,7 +399,7 @@ def warn_history(task):
     content = tree_of(task["sha"])
     records = [(role, row) for role, rows in task["review_records"].items() for row in rows[:-1]]
     for attempt in task.get("attempts", []):
-        if attempt.get("sha") != task["sha"] and tree_of(attempt.get("sha", "")) != content:
+        if attempt.get("sha") != task["sha"] and (attempt.get("tree") or tree_of(attempt.get("sha", ""))) != content:
             continue
         records += [(role, row) for role, rows in attempt.get("review_records", {}).items() for row in rows]
         for c in attempt.get("checks", []):
@@ -404,8 +407,8 @@ def warn_history(task):
                 warn(f"Earlier attempt on the same content: check {c['suite']} "
                      + ("did not pass" if c["exit"] is None else f"failed with exit {c['exit']}"))
     for role, row in records:
-        problems = [problem for _, problem in record_problems(row)] + [
-            "marked waived: " + finding_text(item) for item in row["findings"] if item["status"] == "waived"]
+        problems = [brief(problem) for _, problem in record_problems(row)] + [
+            "marked waived: " + brief(finding_text(item)) for item in row["findings"] if item["status"] == "waived"]
         if problems:
             warn(f"Replaced {role} record on the same content: " + "; ".join(problems))
 
@@ -449,7 +452,8 @@ def sound_commands(task):
             # The short form older versions read must say the same.
             and task.get("reviews", {}) == {role: rows[-1]["verdict"] for role, rows in records.items()}
             and all(isinstance(a, dict) and sound_records(a.get("review_records", {}))
-                    and sound_checks(a.get("checks", [])) for a in task.get("attempts", []))):
+                    and sound_checks(a.get("checks", []))
+                    and ("tree" not in a or isinstance(a["tree"], str) and FULL_ID.fullmatch(a["tree"])) for a in task.get("attempts", []))):
         return False
     return ((task["stage"] == "active" or len(commands) == len(task["gates"]))
             # A declared gate only ever counts with its locked command.
@@ -879,9 +883,12 @@ def main():
             elif action == "rework":
                 require(task["stage"] == "review", "No candidate")
                 require(args.reason is None or filled(args.reason), "Provide a reason that is not blank, or none")
+                tree = tree_of(task["sha"]) if "commands" in task else ""
                 # Keep the rejected evidence visible. It never counts toward acceptance.
                 task.setdefault("attempts", []).append(
                     {key: task.pop(key) for key in ["sha", "checks", "reviews", "review_records"] if key in task})
+                if tree:  # still known when the commit is gone
+                    task["attempts"][-1]["tree"] = tree
                 if args.reason is not None:
                     task["attempts"][-1]["reason"] = args.reason
                 task.update(stage="active")

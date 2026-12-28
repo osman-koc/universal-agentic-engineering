@@ -3,7 +3,7 @@
 - An argument `{junit}` becomes a fresh JUnit report path outside the checkout, read and removed after the run.
 - Breaking: `review` takes a JSON record (a file, or - for standard input) instead of free text. It is validated and tied to the commit that was really examined. A fail verdict or an open finding above info blocks `accept`, which also prints findings marked waived or tracked and earlier failures on the same content. The new read-only `review-format` command prints the format with an example. The tester, reviewer and security profiles end their report with it. No frontmatter changed.
 - `start` keeps the finished task as `done-TICKET-TIME.json`, and `rework` takes an optional reason.
-- A ticket of more than about 220 characters no longer blocks `abandon`. A closed terminal (SIGHUP) no longer leaves the writer lock behind, neither in a project nor during an install or update. Untrusted text in error messages is escaped and cut.
+- A ticket of more than about 220 characters no longer blocks `abandon`. An interruption by a closed terminal or Ctrl-C is now cleaned up, in a project and during an install or update. Untrusted text in error messages is escaped and cut.
 - Checkpoint format 3: older versions cannot continue an unfinished task started by this version until you update again (alpha.4 to alpha.6 can only abandon it). Finished tasks do not block alpha.4 to alpha.10, but their next `start` replaces the finished checkpoint. Tasks started by an older version finish under their old rules.
 - The display name is now Universal Agentic Engineering, UAE for short. Technical names keep the prefix `uaef`.
 - The project has an MIT licence.

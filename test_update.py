@@ -18,8 +18,17 @@ import install
 import update as u
 
 
+def plain_signals():
+    """In a new test process: no signal is ignored, whatever started the tests (nohup, a shell job)."""
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        signal.signal(getattr(signal, name), signal.SIG_DFL)
+
+
 class Updates(unittest.TestCase):
     def setUp(self):
+        for name in ("SIGTERM", "SIGINT", "SIGHUP"):  # a restore leaves them ignored in this process
+            if hasattr(signal, name):
+                self.addCleanup(signal.signal, getattr(signal, name), signal.getsignal(getattr(signal, name)))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
@@ -585,12 +594,14 @@ class Updates(unittest.TestCase):
                 "    (root / 'started').touch()\n"
                 "    while not (root / 'go').exists(): time.sleep(0.05)\n"
                 "u.locked(root, operation)")
-        for number, ignored in [(signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGHUP, True)]:
+        for number, ignored in [(signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGINT, False),
+                                (signal.SIGHUP, True), (signal.SIGINT, True)]:
             with self.subTest(signal=number, ignored=ignored):
                 started.unlink(missing_ok=True)
+                go.unlink(missing_ok=True)
                 process = subprocess.Popen(
                     [sys.executable, "-I", "-c", code, str(Path(u.__file__).parent), str(self.root)], stderr=subprocess.DEVNULL,
-                    preexec_fn=(lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) if ignored else None)  # as nohup does
+                    preexec_fn=(lambda: signal.signal(number, signal.SIG_IGN)) if ignored else plain_signals)  # as nohup does
                 deadline = time.time() + 20
                 while not started.exists() and time.time() < deadline:
                     time.sleep(0.05)
@@ -611,20 +622,37 @@ class Updates(unittest.TestCase):
                 "    try:\n        (root / 'started').touch(); time.sleep(60)\n"
                 "    finally:\n        (root / 'cleaning').touch(); time.sleep(0.4); (root / 'cleaned').touch()\n"
                 "u.locked(root, operation)")
-        for pair in [(signal.SIGTERM, signal.SIGHUP), (signal.SIGHUP, signal.SIGTERM), (signal.SIGHUP, signal.SIGHUP)]:
+        for pair in [(signal.SIGTERM, signal.SIGHUP), (signal.SIGHUP, signal.SIGTERM), (signal.SIGHUP, signal.SIGHUP),
+                     (signal.SIGINT, signal.SIGINT), (signal.SIGINT, signal.SIGHUP), (signal.SIGTERM, signal.SIGINT)]:
             with self.subTest(signals=pair):
                 for name in ("started", "cleaning", "cleaned"):
                     (self.root / name).unlink(missing_ok=True)
                 process = subprocess.Popen([sys.executable, "-I", "-c", code, str(Path(u.__file__).parent), str(self.root)],
-                                           stderr=subprocess.DEVNULL)
+                                           stderr=subprocess.DEVNULL, preexec_fn=plain_signals)
                 for number, name in zip(pair, ("started", "cleaning")):
                     deadline = time.time() + 20
                     while not (self.root / name).exists() and time.time() < deadline:
                         time.sleep(0.02)
                     process.send_signal(number)
-                self.assertEqual(process.wait(20), 1)
+                # Ctrl-C stays a KeyboardInterrupt, which ends Python with that signal.
+                self.assertEqual(process.wait(20), -signal.SIGINT if pair[0] == signal.SIGINT else 1)
                 self.assertTrue((self.root / "cleaned").exists())
                 self.assertFalse((self.state / "writer.lock").exists())
+
+    def test_the_restore_after_an_ordinary_error_ignores_signals(self):
+        real, seen = u.apply, []
+        def flaky(root, files):
+            if not seen:
+                seen.append(None)
+                raise OSError("fixture")
+            seen.extend(signal.getsignal(getattr(signal, name)) for name in ("SIGTERM", "SIGINT", "SIGHUP")
+                        if hasattr(signal, name))
+            real(root, files)
+        with patch.object(u, "apply", side_effect=flaky), self.assertRaises(OSError):
+            u.replace(self.root, self.old, self.new)
+        self.assertGreater(len(seen), 2)
+        self.assertEqual(set(seen[1:]), {signal.SIG_IGN})
+        u.verify(self.root, self.old)
 
     def test_a_signal_around_the_lock_removes_only_the_own_lock(self):
         lock = self.state / "writer.lock"

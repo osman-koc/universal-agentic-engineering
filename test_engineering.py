@@ -23,6 +23,12 @@ from engineering import BASE, route
 FIXTURES = BASE / "fixtures"
 
 
+def plain_signals():
+    """In a new test process: no signal is ignored, whatever started the tests (nohup, a shell job)."""
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        signal.signal(getattr(signal, name), signal.SIG_DFL)
+
+
 class Workflow(unittest.TestCase):
     PASS = [sys.executable, "-c", "pass"]
     # Locked commands whose outcome a test sets through a file, because the command itself is fixed.
@@ -802,11 +808,12 @@ class Workflow(unittest.TestCase):
         self.assertEqual(stderr.count("characters cut]"), 2)
 
     def test_accept_warnings_are_bounded_but_keep_the_commands(self):
-        long = [sys.executable, "-c", "pass  # " + "c" * 5000]
+        long = [sys.executable, "-c", "pass  # \u202e" + "c" * 5000]
         self.candidate("medium")
         self.cli("gate", "--label", "fixture", "--reason", "r" * 5000, *long)
         self.cli("check", "--label", "fixture")
         self.review(self.record(findings=[dict(severity="low", status="open", text="o" * 5000),
+                                          dict(severity="critical", status="open", text="y" * 5000),
                                           dict(severity="critical", status="open", text="worst")]))
         self.review(self.record(findings=[dict(severity="low", status=status, text="t" * 5000, note="n")
                                           for status in ("waived", "tracked")]))
@@ -817,10 +824,13 @@ class Workflow(unittest.TestCase):
         for line in lines:
             self.assertIn("characters cut]", line)
             self.assertIn("status shows the full text", line)
-        self.assertIn("same content: open critical worst; open low ooo", result.stderr)
+        replaced = next(line for line in lines if "Replaced" in line)
+        self.assertIn("same content: open critical yyy", replaced)
+        self.assertIn("; open critical worst; open low ooo", replaced)  # each entry is cut on its own
+        self.assertEqual((replaced.count("characters cut]"), replaced.count("status shows")), (2, 1))
         amended = next(line for line in lines if "Changed command" in line)
         self.assertIn(json.dumps(self.CODE), amended)
-        self.assertIn(json.dumps(long), amended)
+        self.assertIn(json.dumps(long, ensure_ascii=False).replace("\u202e", "\\u202e"), amended)
         for line in lines:
             self.assertLess(len(line), 2500 + (len(amended) if line is amended else 0))
 
@@ -1177,7 +1187,7 @@ class Workflow(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "Windows ends the process without a signal")
     def test_junit_report_is_removed_after_an_interruption(self):
-        for number in (signal.SIGTERM, signal.SIGHUP):
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             with self.subTest(signal=number):
                 self.interrupt_report(number)
                 self.cli("abandon", "next case")
@@ -1189,7 +1199,7 @@ class Workflow(unittest.TestCase):
                 "pathlib.Path('.git/where').write_text(sys.argv[1]); pathlib.Path('.git/started').touch(); time.sleep(60)")
         self.candidate(command=[sys.executable, "-c", code, "{junit}"])
         process = subprocess.Popen([sys.executable, BASE / "engineering.py", "check", "--label", "fixture"],
-                                   cwd=self.root, stderr=subprocess.DEVNULL)
+                                   cwd=self.root, stderr=subprocess.DEVNULL, preexec_fn=plain_signals)
         deadline = time.time() + 20
         while not (self.root / ".git/started").exists() and time.time() < deadline:
             time.sleep(0.05)
@@ -1199,6 +1209,8 @@ class Workflow(unittest.TestCase):
         self.assertNotEqual(process.wait(20), 0)
         self.assertFalse(where.parent.exists())
         self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
+        entry = self.state()["task"]["checks"][-1]
+        self.assertEqual((entry["exit"], "started" in entry), (None, False))
         self.cli("gate", "--label", "fixture", "--reason", "x", *self.PASS, ok=False)  # interrupted: use rework
         self.cli("accept", ok=False)
 
@@ -1208,30 +1220,40 @@ class Workflow(unittest.TestCase):
                 "engineering.catch_signals()\n"
                 "try:\n    Path('started').touch(); time.sleep(60)\n"
                 "finally:\n    Path('cleaning').touch(); time.sleep(0.4); Path('cleaned').touch()")
-        for pair in [(signal.SIGTERM, signal.SIGHUP), (signal.SIGHUP, signal.SIGTERM), (signal.SIGTERM, signal.SIGTERM)]:
+        for pair in [(signal.SIGTERM, signal.SIGHUP), (signal.SIGHUP, signal.SIGTERM), (signal.SIGTERM, signal.SIGTERM),
+                     (signal.SIGINT, signal.SIGINT), (signal.SIGINT, signal.SIGTERM), (signal.SIGHUP, signal.SIGINT)]:
             with self.subTest(signals=pair), tempfile.TemporaryDirectory() as directory:
                 process = subprocess.Popen([sys.executable, "-I", "-c", code, str(BASE)], cwd=directory,
-                                           stderr=subprocess.DEVNULL)
+                                           stderr=subprocess.DEVNULL, preexec_fn=plain_signals)
                 for number, name in zip(pair, ("started", "cleaning")):
                     deadline = time.time() + 20
                     while not Path(directory, name).exists() and time.time() < deadline:
                         time.sleep(0.02)
                     process.send_signal(number)
-                self.assertEqual(process.wait(20), 1)
+                # Ctrl-C stays a KeyboardInterrupt, which ends Python with that signal.
+                self.assertEqual(process.wait(20), -signal.SIGINT if pair[0] == signal.SIGINT else 1)
                 self.assertTrue(Path(directory, "cleaned").exists())
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no SIGHUP")
-    def test_an_ignored_hangup_stays_ignored(self):
+    def test_an_ignored_signal_stays_ignored(self):
+        for number in (signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signal=number):
+                for name in ("started", "go"):
+                    (self.root / ".git" / name).unlink(missing_ok=True)
+                self.ignored_signal(number)
+                self.commit(f"after {number}")
+
+    def ignored_signal(self, number):
         code = ("import pathlib, time; pathlib.Path('.git/started').touch()\n"
                 "while not pathlib.Path('.git/go').exists(): time.sleep(0.05)")
         self.candidate(command=[sys.executable, "-c", code])
         process = subprocess.Popen([sys.executable, BASE / "engineering.py", "check", "--label", "fixture"],
                                    cwd=self.root, stdout=subprocess.DEVNULL,
-                                   preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))  # as nohup does
+                                   preexec_fn=lambda: signal.signal(number, signal.SIG_IGN))  # as nohup does
         deadline = time.time() + 20
         while not (self.root / ".git/started").exists() and time.time() < deadline:
             time.sleep(0.05)
-        process.send_signal(signal.SIGHUP)
+        process.send_signal(number)
         time.sleep(0.2)
         (self.root / ".git/go").touch()
         self.assertEqual(process.wait(20), 0)
@@ -1332,6 +1354,8 @@ class Workflow(unittest.TestCase):
             "test_proof": proofs, "delta_files": [[], ["x"]], "more\x1b[2J": [1]}
         good = self.record()
         engineering.check_review("tester", good)
+        for text in ("+", "->", "!", "\u20ac", "7", "\u0131"):
+            engineering.check_review("tester", dict(good, checked=[text]))
         for key, values in table.items():
             for value in values:  # in this process: the shape needs no Git, and there are many cases
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
@@ -1477,6 +1501,29 @@ class Workflow(unittest.TestCase):
             "Earlier attempt on the same content: check fixture failed with exit 4",
             "Replaced tester record on the same content: verdict fail"])
 
+    def test_a_lost_commit_does_not_hide_an_earlier_failure(self):
+        self.candidate("medium")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.check(4)
+        self.cli("rework")
+        self.git("commit", "-q", "--amend", "-m", "amended")
+        self.cli("submit")
+        self.check()
+        self.review(self.record())
+        data = json.loads(self.path.read_text())
+        self.assertEqual(data["task"]["attempts"][0]["tree"], tree)
+        data["task"]["attempts"][0]["sha"] = "0" * 40  # as after git gc
+        for bad in ("", "x", tree[:12], tree.upper() + "0", 1, None, [tree]):
+            with self.subTest(tree=bad):
+                task = dict(data["task"], attempts=[dict(data["task"]["attempts"][0], tree=bad)])
+                self.assert_damaged(self.stored(task, 3), [["status"], ["accept"]])
+        self.path.write_text(json.dumps(data))
+        result = self.run_new("accept")
+        self.assertEqual((result.returncode, result.stderr),
+                         (0, "Earlier attempt on the same content: check fixture failed with exit 4\n"))
+        self.assertEqual(self.old_cli("alpha10", "status").returncode, 0)  # a finished task stays readable there
+        self.start_old("alpha10", "T2", ["g"])
+
     def test_an_empty_commit_does_not_hide_an_earlier_failure(self):
         self.candidate("medium")
         self.check(4)
@@ -1488,6 +1535,7 @@ class Workflow(unittest.TestCase):
         self.check()
         self.review(self.record())
         data = json.loads(self.path.read_text())
+        data["task"]["attempts"][0].pop("tree")  # without it the commit is read
         lost = dict(data["task"]["attempts"][0], sha="0" * 40)  # its commit no longer exists
         data["task"]["attempts"] += [lost, {key: value for key, value in lost.items() if key != "sha"}]
         self.path.write_text(json.dumps(data))
