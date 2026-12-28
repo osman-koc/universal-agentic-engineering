@@ -107,10 +107,13 @@ Do not install project templates, change global settings or grant permissions.
   policy gates or legacy, started by an older version, takes check --label NAME PROGRAM ARG...
   Run long checks in the background. status stays readable meanwhile.
   Inspect actual results and counts. Request independent reviews from the required
-  uaef-tester, uaef-reviewer or uaef-security roles on the submitted SHA.
-  Record only genuine passing evidence with review ROLE SHA SUMMARY. If required
-  verification is unavailable, report the blocker. For defects use rework, fix,
-  resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
+  uaef-tester, uaef-reviewer or uaef-security roles on the submitted SHA. Give the full
+  review-format command line (same engineering.py) to each. Record their JSON unchanged with
+  review ROLE SHA FILE (saved outside the checkout, or - for standard input), also a fail:
+  never turn a fail into a pass or a finding into fixed or waived yourself. waived needs the
+  owner's decision, fixed a re-check by that role. Never ask a reviewer to claim a commit they
+  did not examine. If required verification is unavailable, report the blocker. For defects
+  use rework, fix, resubmit and repeat. status lists earlier attempts. Inspect the final diff and status before accept.
   For an interface task, before accept also look at the rendered result yourself at phone and
   desktop width (simulator or device for native). Use a local or test build with test data and
   the browser or simulator tools you already have. Do not install or download anything, and do

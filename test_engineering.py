@@ -100,12 +100,33 @@ class Workflow(unittest.TestCase):
     def test_high(self):
         self.candidate("high")
         self.check()
-        self.cli("review", "tester", "wrong", "test", ok=False)
-        sha = self.git("rev-parse", "HEAD")
-        self.cli("review", "tester", sha, "fixture validated")
-        self.cli("accept", ok=False)
-        self.cli("review", "security", sha, "fixture inspected")
+        self.review(self.record(), sha="wrong", ok=False)
+        self.review(self.record(), role="reviewer", ok=False)  # not a role of this task
+        self.review(self.record())
+        self.assertIn("security: missing", self.run_new("accept").stderr)
+        self.review(self.record("security"), role="security")
         self.cli("accept")
+        self.assertEqual(self.state()["task"]["reviews"], {"tester": "pass", "security": "pass"})
+
+    def record(self, role="tester", **changes):
+        """A complete passing review of HEAD. A change to None removes the field."""
+        data = dict(verdict="pass", reviewed_sha=self.git("rev-parse", "HEAD"), checked=["criteria against the diff"],
+                    files=["sample"], commands=[dict(command="tool -v", exit=0, result="3 passed")], findings=[])
+        if role == "tester":
+            data["test_proof"] = dict(method="base", detail="fails on the base commit")
+        return {k: v for k, v in dict(data, **changes).items() if v is not None}
+
+    def review(self, data, role="tester", sha=None, ok=True):
+        source = self.root / ".git/review.json"
+        source.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+        before = self.path.read_bytes()
+        result = self.run_new("review", role, sha or self.git("rev-parse", "HEAD"), str(source))
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in result.stdout + result.stderr), result.stderr)
+        if not ok:
+            self.assertEqual(self.path.read_bytes(), before)
+        return result.stdout + result.stderr
 
     def test_dirty(self):
         self.candidate()
@@ -355,6 +376,7 @@ class Workflow(unittest.TestCase):
         task = json.loads(path.read_text())["task"]  # saved wrapped, because it has gates
         task.pop("gates")  # a checkpoint written before gates existed
         task.pop("commands")
+        task.pop("review_records")
         path.write_text(json.dumps(task))
         self.cli("accept", ok=False)
         self.assertEqual(self.state()["gates"], {"fixture": "Failed"})
@@ -740,6 +762,10 @@ class Workflow(unittest.TestCase):
                            [dict(check, argv="x")], [dict(check, argv=[])], [dict(check, argv=[1])]],
                 "reviews": [[], None, gone, {"tester": 1}, {"tester": ["x"]}], "attempts": ["x", {}],
             }
+            if form == 3:
+                table["review_records"] = [gone, None, [], {"tester": []}, {"tester": [{}]}]
+            else:
+                table["review_records"] = [{}]
             for key, values in table.items():
                 for value in values:
                     with self.subTest(key=key, value=value, form=form):
@@ -1097,6 +1123,249 @@ class Workflow(unittest.TestCase):
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
                          "5014541b1a4b058a5ed102b63ba1e1d8459b4e08762a7fdd92c40421f247f0bf")
 
+    # Structured reviews.
+    def test_every_missing_unknown_or_wrong_review_field_is_refused(self):
+        self.candidate("medium")
+        head = self.git("rev-parse", "HEAD")
+        finding = dict(severity="low", status="open", text="x")
+        command = dict(command="x", exit=0, result="ok")
+        blank = ["", " \n", "\u200b\u202e", 1, None, ["x"]]
+        proofs = [None, "x", {}, dict(method="base"), dict(method="other", detail="x"), dict(method="base", detail=" "),
+                  dict(method=["base"], detail="x"), dict(method="base", detail="x", more=1)]
+        table = {
+            "verdict": ["PASS", "", None, True, ["pass"], {}],
+            "reviewed_sha": ["", None, 5, head[:12], head.upper() + "0", "HEAD", "main", "--all"],
+            "delta": blank, "checked": [None, [], "x", {}] + [[b] for b in blank],
+            "files": [None, [], "sample", {}, [1], [None], ["sample", ""]],
+            "commands": [None, [], {}, ["x"], [{}], [dict(command, more=1)], [dict(command, exit=True)],
+                         [dict(command, exit="0")], [dict(command, exit=0.0)], [dict(command, exit=None)],
+                         [dict(command, command=" ")], [dict(command, result="")]],
+            "findings": [None, {}, ["x"], [{}]] + [[dict(finding, **change)] for change in [
+                dict(severity="major"), dict(severity=["low"]), dict(status="closed"), dict(status=None),
+                dict(text=""), dict(text=1), dict(more=1), dict(file=None), dict(file=""),
+                dict(file=1), dict(line=1), dict(file="sample", line=0),
+                dict(file="sample", line=-1), dict(file="sample", line=True), dict(file="sample", line="1"),
+                dict(file="sample", line=None), dict(note=""), dict(note=None), dict(status="tracked"),
+                dict(status="waived"), dict(status="waived", note=" "),
+                dict(status="tracked", severity="high", note="T2"),
+                dict(status="tracked", severity="critical", note="T2")]],
+            "test_proof": proofs, "delta_files": [[], ["x"]], "more\x1b[2J": [1]}
+        good = self.record()
+        engineering.check_review("tester", good)
+        for key, values in table.items():
+            for value in values:  # in this process: the shape needs no Git, and there are many cases
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    engineering.check_review("tester", dict(good, **{key: value}))
+            if key in good:
+                with self.subTest(missing=key), self.assertRaisesRegex(ValueError, key):
+                    engineering.check_review("tester", {k: v for k, v in good.items() if k != key})
+            with self.subTest(command=key):  # one case of each field through the command
+                self.assertIn("review-format", self.review(dict(good, **{key: values[-1]}), ok=False))
+        for change in [dict(reviewed_sha="0" * 40), dict(reviewed_sha="f" * 40), dict(files=["absent"]),
+                       dict(findings=[dict(finding, file="absent")]), dict(findings=[dict(finding, file="sample", line=2)])]:
+            with self.subTest(change=change):
+                self.review(dict(good, **change), ok=False)
+        self.review(good)
+
+    def test_test_proof_and_commands_depend_on_the_role(self):
+        self.candidate("high")
+        self.review(self.record("security", test_proof=dict(method="none", detail="x")), role="security", ok=False)
+        self.review(self.record("security", commands=[]), role="security")
+        for method in ("base", "mutation", "none"):
+            self.review(self.record(test_proof=dict(method=method, detail="x")))
+
+    def test_review_input_is_strict_json_of_bounded_size(self):
+        self.candidate("medium")
+        text = json.dumps(self.record())
+        for raw in [b"", b"{", b"[]", b"null", text.encode("utf-16"), text.encode() + b"x", b"\xff" + text.encode(),
+                    text.replace("3 passed", "\u0131").encode("latin1", "ignore").replace(b"criteria", b"\xe9"),
+                    text.replace('"verdict"', '"verdict": "fail", "verdict"').encode(),
+                    text.replace('"exit"', '"exit": 1, "exit"').encode(), text.replace('"exit": 0', '"exit": NaN').encode(),
+                    b"[" * 200_000, text.encode() + b" " * 1_000_000]:
+            with self.subTest(raw=raw[:40], size=len(raw)):
+                self.review(raw, ok=False)
+        head = self.git("rev-parse", "HEAD")
+        for source in ["looks good to me", str(self.root / ".git"), str(self.root / ".git/none.json"), "", "x" * 5000]:
+            with self.subTest(source=source[:40]):
+                result = self.run_new("review", "tester", head, source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("review-format", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(self.state()["task"]["reviews"], {})
+        self.review(b"\xef\xbb\xbf" + text.encode())  # a BOM, as Windows tools write it
+        result = subprocess.run([sys.executable, BASE / "engineering.py", "review", "tester", head, "-"],
+                                input=text.encode(), cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.state()["task"]["review_records"]["tester"], [self.record()] * 2)
+
+    def test_review_paths_are_exact_repository_files(self):
+        (self.root / "sub").mkdir()
+        for name in ["-n", "--output=made", "sub/\u0131.txt"]:
+            (self.root / name).write_text("a\nb")
+        (self.root / "empty").write_text("")
+        (self.root / "gone").write_text("a\nb\nc\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "files")
+        self.cli("start", "T1", "M", "medium", "x", "--gate", "fixture")
+        self.cli("gate", "--label", "fixture", *self.PASS)
+        self.git("rm", "-q", "gone")
+        self.commit("one\ntwo")
+        self.cli("submit")
+        self.cli("check", "--label", "fixture")
+        outside = self.root.parent / (self.root.name + "-outside")
+        outside.write_text("x")
+        self.addCleanup(outside.unlink)
+        for name in ["../" + outside.name, str(outside), str(self.root / "sample"), "./sample", "sub/../sample", "sub",
+                     "sub/", "sub\\\u0131.txt", ":(glob)*", ":/sample", "*", "--help", "sample\n", "sample\0", "Sample",
+                     ".git/config", "HEAD:sample", "\ud800", "x\x1b[2J\u202e"]:
+            with self.subTest(name=name):
+                self.review(self.record(files=["sample", name]), ok=False)
+                self.review(self.record(findings=[dict(severity="low", status="fixed", text="x", file=name)]), ok=False)
+        names = ["-n", "--output=made", "sub/\u0131.txt", "empty", "gone", "sample"]
+        self.review(self.record(files=names))
+        self.assertFalse((self.root / "made").exists())
+        for name, line, ok in [("sample", 2, True), ("sample", 3, False), ("-n", 2, True), ("--output=made", 3, False),
+                               ("empty", 1, False), ("gone", 3, True), ("gone", 4, False)]:
+            with self.subTest(name=name, line=line):
+                self.review(self.record(findings=[dict(severity="low", status="fixed", text="x", file=name, line=line)]), ok=ok)
+        self.review(self.record(findings=[dict(severity="low", status="fixed", text="whole repository")]))
+        self.cli("accept")
+
+    def test_verdict_and_open_findings_block_accept(self):
+        self.candidate("medium")
+        self.check()
+        hostile = "leak\x1b[2J\u202e\nDone"
+        finding = dict(severity="high", status="open", text=hostile, file="sample", line=1)
+        cases = [(dict(verdict="fail"), "verdict fail")] + [
+            (dict(findings=[dict(finding, severity=level)]), f"open {level} sample:1: leak\\x1b[2J\\u202e\\nDone")
+            for level in ("critical", "high", "medium", "low")]
+        for changes, message in cases:
+            with self.subTest(changes=changes):
+                self.review(self.record(**changes))
+                result = self.run_new("accept")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("tester: " + message, result.stderr)
+                self.assertNotIn("\x1b", result.stderr)
+                self.assertEqual(self.state()["task"]["stage"], "review")
+        self.review(self.record(findings=[
+            dict(finding, severity="info"), dict(finding, status="fixed"), dict(finding, status="waived", note="owner said\x07 ok"),
+            dict(finding, severity="medium", status="tracked", note="T2")]))
+        self.assertEqual(len(self.state()["task"]["review_records"]["tester"]), 6)  # every record is kept
+        result = self.run_new("accept")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Waived by the owner (tester): high sample:1: leak", result.stderr)
+        self.assertIn("owner said\\x07 ok", result.stderr)
+        self.assertEqual(result.stderr.count("\n"), 1)
+        data = json.loads(self.path.read_text())
+        self.assertEqual((data["format"], data["task"]["reviews"]), (2, {"tester": "pass"}))
+        self.assertEqual(json.loads(self.old_cli("alpha10", "status").stdout)["task"]["reviews"], {"tester": "pass"})
+
+    def test_a_later_fail_replaces_a_pass_and_rework_keeps_the_records(self):
+        self.candidate("medium")
+        self.check()
+        self.review(self.record())
+        self.review(self.record(verdict="fail"))
+        self.assertEqual(self.state()["task"]["reviews"], {"tester": "fail"})
+        self.cli("accept", ok=False)
+        self.cli("rework")
+        task = self.state()["task"]
+        self.assertNotIn("review_records", task)
+        self.assertEqual([r["verdict"] for r in task["attempts"][0]["review_records"]["tester"]], ["pass", "fail"])
+        self.cli("submit")
+        self.check()
+        self.assertIn("tester: missing", self.run_new("accept").stderr)
+
+    def test_review_of_another_commit_needs_and_shows_the_delta(self):
+        base = self.git("rev-parse", "HEAD")
+        self.commit("task base")
+        self.cli("start", "T1", "M", "medium", "x", "--gate", "fixture")
+        self.cli("gate", "--label", "fixture", *self.PASS)
+        self.commit("examined")
+        examined = self.git("rev-parse", "HEAD")
+        (self.root / "\u0131.txt").write_text("new")
+        self.git("mv", "sample", "moved")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "integrated")
+        self.cli("submit")
+        self.cli("check", "--label", "fixture")
+        files = dict(files=["moved"])
+        self.git("tag", "-a", "-m", "x", "tagged", examined)
+        for sha in [base, self.git("rev-parse", "HEAD~2"), self.git("rev-parse", "tagged"), examined[:20],
+                    self.git("rev-parse", "HEAD^{tree}")]:
+            with self.subTest(sha=sha):
+                self.review(self.record(reviewed_sha=sha, delta="read it", **files), ok=False)
+        self.assertIn("delta", self.review(self.record(reviewed_sha=examined, **files), ok=False))
+        shown = self.review(self.record(reviewed_sha=examined, delta="read, ran\u202e nothing", **files))
+        delta = ["moved", "sample", "\u0131.txt"]
+        for name in ("moved", "sample", ".txt"):
+            self.assertIn(name, shown)
+        self.assertEqual(sorted(self.state()["task"]["review_records"]["tester"][-1]["delta_files"]), delta)
+        result = self.run_new("accept")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for part in ["Delta review (tester)", examined, "sample", "read, ran\\u202e nothing"]:
+            self.assertIn(part, result.stderr)
+
+    def test_same_content_in_another_commit_needs_no_delta_text(self):
+        self.candidate("medium")
+        examined = self.git("rev-parse", "HEAD")
+        self.cli("rework")
+        self.git("commit", "-q", "--allow-empty", "-m", "same content")
+        self.cli("submit")
+        self.review(self.record(reviewed_sha=examined))
+        self.assertEqual(self.state()["task"]["review_records"]["tester"][0]["delta_files"], [])
+
+    def test_older_tasks_keep_plain_text_reviews(self):
+        self.assertEqual(self.old_cli("alpha10", "start", "T1", "M", "medium", "x", "--gate", "fixture").returncode, 0)
+        self.commit("updated")
+        self.cli("submit")
+        self.check()
+        head = self.git("rev-parse", "HEAD")
+        self.cli("review", "tester", head, " ", ok=False)
+        self.cli("review", "tester", head, "-")
+        self.cli("review", "tester", head, "looked at it")
+        task = self.state()["task"]
+        self.assertEqual(task["reviews"], {"tester": "looked at it"})
+        self.assertNotIn("review_records", task)
+        self.cli("accept")
+
+    def test_damaged_review_records_are_refused_untouched(self):
+        self.candidate("medium")
+        self.review(self.record())
+        self.cli("rework")
+        self.cli("submit")
+        self.review(self.record())
+        task = self.state()["task"]
+        good, old = task["review_records"]["tester"][0], task["attempts"][0]
+        for change in [dict(reviews={}), dict(reviews={"tester": "fail"}), dict(review_records={}),
+                       dict(review_records={"tester": [dict(good, verdict="fail")]}),
+                       dict(review_records={"tester": [dict(good, delta_files="x")]}),
+                       dict(review_records={"tester": [dict(good, delta_files=[1])]}),
+                       dict(review_records={"tester": [{k: v for k, v in good.items() if k != "test_proof"}]}),
+                       dict(review_records={"other": [good]}, reviews={"other": "pass"}), dict(attempts=["x"]),
+                       dict(attempts=[dict(old, review_records=[])]), dict(attempts=[dict(old, review_records={"tester": [1]})])]:
+            with self.subTest(change=str(change)[:80]):
+                self.assert_damaged(self.stored(dict(task, **change), 3), [["status"], ["accept"]])
+
+    def test_review_format_prints_a_valid_example_without_git_or_state(self):
+        with tempfile.TemporaryDirectory() as empty:
+            result = subprocess.run([sys.executable, BASE / "engineering.py", "review-format"], cwd=empty,
+                                    capture_output=True, env=dict(os.environ, PATH=""))
+            self.assertEqual((result.returncode, os.listdir(empty)), (0, []))
+        text = result.stdout.replace(b"\r\n", b"\n").decode("ascii")
+        self.assertLessEqual(max(map(len, text.split("\n"))), 100)
+        self.cli("review-format")
+        self.assertFalse((self.root / ".git/uaef").exists())
+        example = json.loads(text[text.index("\n{"):])
+        self.assertTrue(example["findings"])
+        self.candidate("medium")
+        example.update(reviewed_sha=self.git("rev-parse", "HEAD"), files=["sample"])
+        for finding in example["findings"]:
+            finding.update(file="sample", line=1)
+        self.review(example)
+        for word in ["verdict", "reviewed_sha", "delta", "checked", "files", "commands", "findings", "test_proof",
+                     *engineering.SEVERITIES, *engineering.STATUSES, "mutation", "none", "note", "line"]:
+            self.assertIn(word, text)
+
 
 class PersonalSkill(unittest.TestCase):
     def setUp(self):
@@ -1351,6 +1620,17 @@ class EvidenceRules(unittest.TestCase):
             "may wait until submit when its scope depends on the change.",
             "Changing one that is set needs --reason TEXT and the owner's approval first.",
             "Put no secrets in commands.", "check --label LABEL for each gate."])
+
+    def test_reviews(self):
+        self.assert_rules(self.SKILLS, [
+            "Give the full review-format command line", "Record their JSON unchanged with review ROLE SHA FILE",
+            "never turn a fail into a pass or a finding into fixed or waived yourself",
+            "waived needs the owner's decision, fixed a re-check by that role.",
+            "Never ask a reviewer to claim a commit they did not examine."])
+        self.assert_rules(self.PROFILES, [
+            "If the engineering.py review-format command is supplied, run it and end the report with that JSON.",
+            "reviewed_sha is the commit you really had checked out",
+            "commands lists only what you really ran, with real exit codes."])
 
     def test_new_commands_are_not_ua_commands(self):
         text = (BASE / self.SKILLS[0]).read_text()

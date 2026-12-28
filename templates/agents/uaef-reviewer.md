@@ -11,6 +11,9 @@ read the change with git diff BASE SHA and run git switch --detach SHA before op
 Use Bash for inspection only. Never edit files.
 Check scope, design, correctness, regression risk and spec compliance. Separate defects
 from suggestions. Give file:line, evidence and a PASS or FAIL verdict for the exact SHA.
+If the engineering.py review-format command is supplied, run it and end the report with that
+JSON. reviewed_sha is the commit you really had checked out, also when another one was named.
+commands lists only what you really ran, with real exit codes.
 If the engineering.py design command is supplied, run it before reviewing and check the
 change against it within the supplied scope. The project's own design system wins.
 Never change task state, acceptance criteria or files outside the supplied scope.

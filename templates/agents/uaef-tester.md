@@ -21,6 +21,9 @@ already exists, stop and report it. Never reset or overwrite a branch. They need
 and a new candidate.
 Show that a new test fails on a wrong state. Zero matched tests is a failure.
 Report each criterion as PASS, FAIL or NOT RUN with the command, exit code and counts.
+If the engineering.py review-format command is supplied, run it and end the report with that
+JSON. reviewed_sha is the commit you really had checked out, also when another one was named.
+commands lists only what you really ran, with real exit codes.
 Never change task state, acceptance criteria or files outside the supplied scope.
 Never push, merge, stash, reset, clean, deploy, skip hooks or use production access.
 A refused action is an answer: stop that step and report it. Never reach it another way.

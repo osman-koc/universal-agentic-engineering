@@ -37,7 +37,11 @@ Implement directly only when isolated agents are unavailable.
 Use abandon REASON only when the owner drops the task or its scope or risk was wrong.
 Run submit after integration, then check --label LABEL for each gate. Only a task with policy
 gates or legacy, started by an older version, takes check --label NAME PROGRAM ARG...
-Inspect actual output. Record independent passing reviews with review ROLE SHA "evidence".
+Inspect actual output. Give the full review-format command line (same CLI) to the tester,
+reviewer and security. Record their JSON unchanged with review ROLE SHA FILE (saved outside the
+checkout, or - for standard input), also a fail: never turn a fail into a pass or a finding into
+fixed or waived yourself. waived needs the owner's decision, fixed a re-check by that role. Never
+ask a reviewer to claim a commit they did not examine.
 For an interface task, look at the rendered result yourself at phone and desktop width
 (simulator or device for native) before accept. Use a local or test build with test data and
 the tools you already have. Do not install or download anything, and do not use production or a

@@ -19,6 +19,9 @@ TICKET = re.compile(r"[A-Za-z0-9._-]+")
 LOCKED = "locked: finish with /ua 6.0.0-alpha.7 or newer, or abandon"
 LOCKED_COMMANDS = "locked: finish with /ua 6.0.0-alpha.11 or newer, or abandon"
 REPORT = "{junit}"  # in a stored argument: the path of a fresh JUnit report
+REVIEW_LIMIT = 1_000_000
+SEVERITIES = ("critical", "high", "medium", "low", "info")
+STATUSES = ("open", "fixed", "tracked", "waived")
 
 
 def git(*args):
@@ -35,9 +38,13 @@ def filled(text):
     return any(char.isprintable() and not char.isspace() for char in text)
 
 
+def esc(text):
+    """Untrusted text on one line, with control, format and bidi characters escaped."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+
+
 def warn(text):
-    """One line on stderr with control, format and bidi characters escaped."""
-    print("".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text), file=sys.stderr)
+    print(esc(text), file=sys.stderr)
 
 
 def route(size, risk):
@@ -187,6 +194,142 @@ def envelope(task):
     return (3, LOCKED_COMMANDS) if "commands" in task else (2, LOCKED)
 
 
+def check_review(role, data):
+    """Raise ValueError unless this is a complete review record. Looks at the shape only."""
+    def fields(item, where, needed, optional=()):
+        require(isinstance(item, dict), f"{where} must be an object")
+        missing = [key for key in needed if key not in item]
+        unknown = [esc(key) for key in item if key not in (*needed, *optional)]
+        require(not missing, f"{where} lacks " + ", ".join(missing))
+        require(not unknown, f"{where} has unknown fields: " + ", ".join(unknown))
+
+    def text(item, key, where=""):
+        require(isinstance(item[key], str) and filled(item[key]), f"{where}{key} must be text that is not blank")
+
+    def rows(key, empty=False):
+        require(isinstance(data[key], list) and (empty or data[key]), f"{key} must be a list" + " with entries" * (not empty))
+        return list(enumerate(data[key], 1))
+
+    def choice(item, key, allowed, where=""):
+        require(item[key] in allowed, f"{where}{key} must be one of " + ", ".join(allowed))
+
+    fields(data, "The review", ["verdict", "reviewed_sha", "checked", "files", "commands", "findings"]
+           + ["test_proof"] * (role == "tester"), ["delta"])
+    choice(data, "verdict", ("pass", "fail"))
+    text(data, "reviewed_sha")
+    require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data["reviewed_sha"]), "reviewed_sha must be a full commit SHA")
+    if "delta" in data:
+        text(data, "delta")
+    for key in ("checked", "files"):
+        for number, _ in rows(key):
+            text(data[key], number - 1, f"{key} entry ")
+    for number, item in rows("commands", empty=role != "tester"):
+        where = f"commands entry {number}"
+        fields(item, where, ["command", "exit", "result"])
+        text(item, "command", where + ": ")
+        text(item, "result", where + ": ")
+        require(type(item["exit"]) is int, f"{where}: exit must be a whole number")
+    for number, item in rows("findings", empty=True):
+        where = f"findings entry {number}"
+        fields(item, where, ["severity", "status", "text"], ["file", "line", "note"])
+        where += ": "
+        choice(item, "severity", SEVERITIES, where)
+        choice(item, "status", STATUSES, where)
+        for key in ("text", "file", "note"):
+            if key in item:
+                text(item, key, where)
+        require("line" not in item or "file" in item and type(item["line"]) is int and item["line"] > 0,
+                where + "line must be a whole number from 1, together with file")
+        require("note" in item or item["status"] not in ("tracked", "waived"), where + "tracked and waived need a note")
+        require(item["status"] != "tracked" or item["severity"] not in ("critical", "high"),
+                where + "critical and high cannot be tracked")
+    if role == "tester":
+        fields(data["test_proof"], "test_proof", ["method", "detail"])
+        choice(data["test_proof"], "method", ("base", "mutation", "none"), "test_proof: ")
+        text(data["test_proof"], "detail", "test_proof: ")
+
+
+def tree_files(commit):
+    """Path -> blob ID for every file of a commit. Untrusted paths are looked up here, never given to Git."""
+    rows = subprocess.check_output(["git", "ls-tree", "-r", "-z", "--full-tree", commit]).split(b"\0")[:-1]
+    found = {}
+    for row in rows:
+        meta, name = row.split(b"\t", 1)
+        _, kind, blob = meta.decode().split()
+        if kind == "blob":
+            found[name.decode("utf8", "surrogateescape")] = blob
+    return found
+
+
+def parse_review(source):
+    """The JSON value of a file, or of standard input for -."""
+    def unique(pairs):
+        found = {}
+        for key, value in pairs:
+            require(key not in found, f"Duplicate field {esc(key)}")
+            found[key] = value
+        return found
+    if source == "-":
+        raw = sys.stdin.buffer.read(REVIEW_LIMIT + 1)
+    else:
+        require(os.path.isfile(source), "No such file. Give the path of a JSON file, or - for standard input")
+        with open(source, "rb") as stream:
+            raw = stream.read(REVIEW_LIMIT + 1)
+    require(len(raw) <= REVIEW_LIMIT, "Larger than 1 MB")
+    try:
+        return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique)
+    except RecursionError:
+        raise ValueError("Nested too deeply") from None
+
+
+def read_review(role, source, task):
+    """A validated record that fits the candidate and the base of the task."""
+    data = parse_review(source)
+    check_review(role, data)
+    examined, sha = data["reviewed_sha"], task["sha"]
+    known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", examined + "^{commit}"],
+                           text=True, capture_output=True).stdout.strip()
+    require(known == examined, "reviewed_sha is not a commit in this repository")
+    # The base and everything before it contain nothing of this task.
+    require(subprocess.run(["git", "merge-base", "--is-ancestor", examined, task["base"]],
+                           capture_output=True).returncode == 1, "reviewed_sha contains no change of this task")
+    if examined != sha:
+        require("delta" in data or git("rev-parse", examined + "^{tree}") == git("rev-parse", sha + "^{tree}"),
+                "The reviewed commit differs from the candidate, so delta must say what of the difference was examined")
+        names = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                                         "--ignore-submodules=none", examined, sha])
+        data["delta_files"] = names.decode("utf8", "surrogateescape").split("\0")[:-1]
+    now, before = tree_files(sha), tree_files(task["base"])
+    for path in data["files"] + [item["file"] for item in data["findings"] if "file" in item]:
+        require(path in now or path in before, f"Not a file of the candidate or the task base: {esc(path)}")
+    for item in data["findings"]:
+        if "line" in item:
+            path = item["file"]
+            content = subprocess.check_output(["git", "cat-file", "blob", now.get(path) or before[path]])
+            lines = content.count(b"\n") + (content[-1:] not in (b"", b"\n"))
+            require(item["line"] <= lines, f"{esc(path)} has {lines} lines, not {item['line']}")
+    return data
+
+
+def finding_text(item):
+    place = ":".join(str(item[key]) for key in ("file", "line") if key in item)
+    return f"{item['severity']} {place + ': ' if place else ''}{item['text']}"
+
+
+def review_blockers(task):
+    """Why the last record of each required role does not allow acceptance."""
+    found = []
+    for role in sorted(set(task["roles"]) - {"developer", "direct"}):
+        records = task["review_records"].get(role)
+        if not records:
+            found.append(f"{role}: missing")
+            continue
+        found += [f"{role}: verdict fail"] * (records[-1]["verdict"] != "pass")
+        found += [f"{role}: open {finding_text(item)}" for item in records[-1]["findings"]
+                  if item["status"] == "open" and item["severity"] != "info"]
+    return found
+
+
 def strings(value):
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
@@ -198,12 +341,34 @@ def sound_checks(checks):
         and ("argv" not in c or strings(c["argv"]) and c["argv"]) for c in checks)
 
 
+def sound_records(records):
+    """True for role -> non-empty list of review records."""
+    if not isinstance(records, dict):
+        return False
+    for role, rows in records.items():
+        if role not in ("tester", "security", "reviewer") or not isinstance(rows, list) or not rows:
+            return False
+        for row in rows:
+            try:
+                require(isinstance(row, dict) and strings(row.get("delta_files", [])), "delta_files")
+                check_review(role, {key: value for key, value in row.items() if key != "delta_files"})
+            except ValueError:
+                return False
+    return True
+
+
 def sound_commands(task):
     """True when the locked commands and everything recorded with them fit together."""
     commands, amendments = task["commands"], task.get("amendments", [])
     argv = lambda value: strings(value) and value
     if not (isinstance(commands, dict) and "gates" in task and commands.keys() <= set(task["gates"])
             and all(map(argv, commands.values())) and isinstance(amendments, list)):
+        return False
+    records = task.get("review_records", {})
+    if not (("review_records" in task or task["stage"] == "active") and sound_records(records)
+            # The short form older versions read must say the same.
+            and task.get("reviews", {}) == {role: rows[-1]["verdict"] for role, rows in records.items()}
+            and all(isinstance(a, dict) and sound_records(a.get("review_records", {})) for a in task.get("attempts", []))):
         return False
     return ((task["stage"] == "active" or len(commands) == len(task["gates"]))
             # A declared gate only ever counts with its locked command.
@@ -237,7 +402,7 @@ def well_formed(task):
               and all(isinstance(k, str) and isinstance(v, str) for k, v in reviews.items()))
     if ok and "commands" in task:
         return sound_commands(task)
-    return ok and "amendments" not in task
+    return ok and "amendments" not in task and "review_records" not in task
 
 
 def load(state):
@@ -437,10 +602,57 @@ Leonxlnx). No code, hooks or scripts from them are included.
 """
 
 
+REVIEW_FORMAT = """\
+Review record
+
+A review is one JSON object, UTF-8, at most 1 MB. The main session records it unchanged with
+review ROLE SHA FILE, or with - instead of FILE to read standard input. Unknown fields, duplicate
+fields and blank text are refused.
+
+verdict       pass or fail
+reviewed_sha  full SHA of the commit you really examined, not the one you were asked about
+delta         required when that commit's content differs from the candidate: what of the difference
+              you examined, and whether you ran anything on it. Otherwise leave it out
+checked       what you checked, at least one entry, also when there are no findings
+files         repository paths you examined, at least one, with / and exactly as Git stores them.
+              Each is a file of the candidate, or of the task base when it was deleted
+commands      what you really ran: command, exit (the real exit code, a number), result.
+              May be empty ([]) except for the tester
+findings      may be empty ([]). Each entry has
+  severity    critical, high, medium, low or info
+  status      open, fixed (you checked it again), tracked (not for critical and high) or
+              waived (only by the owner's decision)
+  text        the defect, its effect and the fix
+  file, line  optional. Leave both out for a finding about the whole repository
+  note        required for tracked (where) and waived (who decided and why)
+test_proof    tester only, and required there. method is base, mutation or none. detail says how the
+              new or changed tests failed without the change, or why that does not apply
+
+A fail verdict or an open finding above info blocks accept. Never put a secret in a record.
+
+Example of a tester record. Reviewer and security leave out test_proof:
+
+{
+  "verdict": "pass",
+  "reviewed_sha": "0123456789abcdef0123456789abcdef01234567",
+  "checked": ["Each criterion against a test", "Empty and very long input"],
+  "files": ["src/form.py"],
+  "commands": [
+    {"command": "python3 -m pytest", "exit": 0, "result": "42 passed, 0 skipped"}
+  ],
+  "findings": [
+    {"severity": "low", "status": "tracked", "file": "src/form.py", "line": 12,
+     "text": "The error message does not name the field", "note": "Follow-up ticket FORM-8"}
+  ],
+  "test_proof": {"method": "base", "detail": "test_empty_name fails on the task base"}
+}
+"""
+
+
 def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
-    for command in ["setup", "isolation", "design", "status", "resume", "submit", "rework", "accept"]:
+    for command in ["setup", "isolation", "design", "review-format", "status", "resume", "submit", "rework", "accept"]:
         actions.add_parser(command)
     abandon = actions.add_parser("abandon")
     abandon.add_argument("reason")
@@ -463,7 +675,7 @@ def main():
     review = actions.add_parser("review")
     review.add_argument("role", choices=["tester", "security", "reviewer"])
     review.add_argument("sha")
-    review.add_argument("evidence")
+    review.add_argument("evidence", help="JSON file or - (see review-format). Plain text for tasks of older versions")
     args = parser.parse_args()
     action = args.action
     if action in ("gate", "check") and args.argv[:1] == ["--"]:
@@ -472,6 +684,8 @@ def main():
         return isolation()
     if action == "design":
         return print(DESIGN, end="")
+    if action == "review-format":
+        return print(REVIEW_FORMAT, end="")
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     require(Path.cwd().resolve() == root, "Run from the repository root")
     if action == "setup":
@@ -558,11 +772,13 @@ def main():
                 require(subprocess.call(["git", "merge-base", "--is-ancestor", task["base"], head]) == 0,
                         "Candidate does not contain the task base")
                 task.update(stage="review", sha=head, reviews={}, checks=[])
+                if "commands" in task:
+                    task["review_records"] = {}
             elif action == "rework":
                 require(task["stage"] == "review", "No candidate")
                 # Keep the rejected evidence visible. It never counts toward acceptance.
                 task.setdefault("attempts", []).append(
-                    {key: task.pop(key) for key in ["sha", "checks", "reviews"]})
+                    {key: task.pop(key) for key in ["sha", "checks", "reviews", "review_records"] if key in task})
                 task.update(stage="active")
             else:
                 require(task["stage"] == "review" and task["sha"] == head, "Stale or missing candidate")
@@ -605,19 +821,43 @@ def main():
                             entry["executed"] = ran
                         entry["exit"] = result.returncode
                 if action == "review":
-                    require(args.sha == head and args.role in task["roles"] and args.evidence.strip(),
+                    require(args.sha == head and args.role in task["roles"]
+                            and ("commands" in task or args.evidence.strip()),
                             "Invalid review, role or SHA")
-                    task["reviews"][args.role] = args.evidence
+                    if "commands" in task:
+                        try:
+                            record = read_review(args.role, args.evidence, task)
+                        except ValueError as exc:
+                            raise ValueError(f"Review refused: {exc}. Run review-format for the format") from None
+                        task["review_records"].setdefault(args.role, []).append(record)
+                        task["reviews"][args.role] = record["verdict"]
+                        if "delta_files" in record:
+                            print(f"The reviewed commit is not the candidate. Changed files: {len(record['delta_files'])}")
+                            print("".join(f"  {esc(name)}\n" for name in record["delta_files"]), end="")
+                    else:
+                        task["reviews"][args.role] = args.evidence
                 if action == "accept":
                     states = gate_states(task)
                     require(task["checks"] and all(s == "Passed" for s in states.values()),
                             "Gates not passed: " + ", ".join(f"{k}={v}" for k, v in states.items())
                             + ". Rerun an unstarted check or use rework.")
-                    required = set(task["roles"]) - {"developer", "direct"}
-                    require(required <= task["reviews"].keys(), "Missing review")
+                    if "commands" in task:
+                        blockers = review_blockers(task)
+                        require(not blockers, esc("Reviews not passed: " + "; ".join(blockers)))
+                    else:
+                        required = set(task["roles"]) - {"developer", "direct"}
+                        require(required <= task["reviews"].keys(), "Missing review")
                     for a in task.get("amendments", []):
                         warn(f"Changed command of gate {a['label']} ({a['stage']}): {a['reason']}. "
                              + " -> ".join(json.dumps(a[key], ensure_ascii=False) for key in ("old", "new")))
+                    for role, records in task.get("review_records", {}).items():
+                        last = records[-1]
+                        for item in last["findings"]:
+                            if item["status"] == "waived":
+                                warn(f"Waived by the owner ({role}): {finding_text(item)}. {item['note']}")
+                        if "delta_files" in last:
+                            warn(f"Delta review ({role}): examined {last['reviewed_sha']}. Changed after that: "
+                                 f"{', '.join(last['delta_files']) or 'nothing'}. {last.get('delta', '')}")
                     task["stage"] = "done"
                     if "gates" not in task:
                         print("Warning: legacy task without declared gates. Only the recorded checks counted.",
@@ -634,6 +874,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")  # file names a Windows code page cannot show
     try:
         main()
     except (ET.ParseError, ValueError, OSError, subprocess.CalledProcessError) as exc:

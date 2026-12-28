@@ -269,11 +269,13 @@ python3 "$CLI" check --label unit   # after submit
 
 `check --junit PATH` uses and keeps a new report at that path instead. Extra checks with an undeclared label take their command directly (`check --label NAME PROGRAM ARG...`) and must pass too. The parser supports unnamespaced JUnit XML. Empty suites, skipped-only runs, errors and failures block acceptance. Inspect the selected tests yourself.
 
-Record a review only after receiving independent evidence for that exact candidate. Use the appropriate role and a non-sensitive summary.
+A review is a JSON record written by the role that did it: verdict, the commit it really examined, what was checked, files, commands with exit codes, findings and, for the tester, how the tests were shown to fail without the change. `python3 "$CLI" review-format` prints the format with an example. Record it unchanged, from a file outside the checkout or from standard input.
 
 ```bash
-python3 "$CLI" review tester "$(git rev-parse HEAD)" "Replace with verified findings"
+python3 "$CLI" review tester "$(git rev-parse HEAD)" /path/outside/the/checkout/review.json
 ```
+
+Incomplete records, files that are in neither the candidate nor the task base, and impossible line numbers are refused. Every record is kept and the last one of a role counts. `accept` stops on a missing review, a `fail` verdict or an open finding above `info`. When the reviewed commit is not the candidate, the CLI lists the files that differ and the record must say what of that was examined. `accept` prints such reviews and waived findings. Tasks started by an older version still take a plain text summary.
 
 ## Interface work
 
@@ -315,7 +317,7 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 ## Limitations
 
 - **One active task per worktree.** Use one integration checkout. The CLI does not schedule agents, merge or deploy.
-- **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review summary. Keep secrets out of criteria, commands and evidence.
+- **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review. The record format proves completeness, not truth. Keep secrets out of criteria, commands and evidence.
 - **Gates are declared by the operator.** The CLI enforces that declared gates passed on the current commit with their locked commands. It cannot know that they are sufficient. A locked command does not stop anyone from weakening the script it calls or from choosing a weak command at the start.
 - **Commands are stored in the checkpoint.** Never put a secret in one. Read it from the environment inside the script.
 - **Unfinished tasks need this version.** alpha.7 to alpha.10 refuse them, and alpha.3 to alpha.6 cannot act on them (alpha.4 to alpha.6 can still abandon them). Tasks saved by alpha.5 or alpha.6 and not yet touched by alpha.7 are still flat and are not protected against alpha.3 or alpha.4.
