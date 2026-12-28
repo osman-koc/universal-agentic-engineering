@@ -1,20 +1,24 @@
 """Local engineering workflow. Python 3.10+, Git, no external dependencies."""
 # SPDX-License-Identifier: MIT, Copyright (c) 2026 Osman Koc
 import argparse
+import contextlib
 import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-FORMAT = 2
+FORMAT = 3
 TICKET = re.compile(r"[A-Za-z0-9._-]+")
 LOCKED = "locked: finish with /ua 6.0.0-alpha.7 or newer, or abandon"
+LOCKED_COMMANDS = "locked: finish with /ua 6.0.0-alpha.11 or newer, or abandon"
+REPORT = "{junit}"  # in a stored argument: the path of a fresh JUnit report
 
 
 def git(*args):
@@ -24,6 +28,16 @@ def git(*args):
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def filled(text):
+    """True when the text shows at least one visible character."""
+    return any(char.isprintable() and not char.isspace() for char in text)
+
+
+def warn(text):
+    """One line on stderr with control, format and bidi characters escaped."""
+    print("".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text), file=sys.stderr)
 
 
 def route(size, risk):
@@ -139,6 +153,16 @@ def isolation():
                           level=level, enforcement="unverified", writable_outside=writable), indent=2))
 
 
+@contextlib.contextmanager
+def fresh_report(root):
+    """A report path in a new directory outside the checkout, removed in every case."""
+    temp = Path(tempfile.gettempdir()).resolve()
+    require(root not in (temp, *temp.parents),
+            f"The temporary directory {temp} is inside the checkout. Set TMPDIR to another place")
+    with tempfile.TemporaryDirectory(prefix="uaef-", ignore_cleanup_errors=True) as directory:
+        yield Path(directory) / "report.xml"
+
+
 def acquire(lock):
     try:
         with lock.open("x", encoding="utf8") as stream:
@@ -154,15 +178,45 @@ def interrupted(signum, _frame):
     sys.exit(f"Interrupted by signal {signum}")
 
 
-def locked_stage(task):
-    """The stage older versions see: plain done, so they may start the next task, else the lock text."""
-    return "done" if task["stage"] == "done" else LOCKED
+def envelope(task):
+    """Format and stage older versions see. Finished: plain done in the shape alpha.7 to alpha.10
+    accept, so they may start the next task. Unfinished: a lock text, and for a task with
+    commands a format they refuse."""
+    if task["stage"] == "done":
+        return 2, "done"
+    return (3, LOCKED_COMMANDS) if "commands" in task else (2, LOCKED)
+
+
+def strings(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def sound_checks(checks):
+    return isinstance(checks, list) and all(
+        isinstance(c, dict) and isinstance(c.get("suite"), str) and "exit" in c
+        and (c["exit"] is None or type(c["exit"]) is int) and isinstance(c.get("started", True), bool)
+        and ("argv" not in c or strings(c["argv"]) and c["argv"]) for c in checks)
+
+
+def sound_commands(task):
+    """True when the locked commands and everything recorded with them fit together."""
+    commands, amendments = task["commands"], task.get("amendments", [])
+    argv = lambda value: strings(value) and value
+    if not (isinstance(commands, dict) and "gates" in task and commands.keys() <= set(task["gates"])
+            and all(map(argv, commands.values())) and isinstance(amendments, list)):
+        return False
+    return ((task["stage"] == "active" or len(commands) == len(task["gates"]))
+            # A declared gate only ever counts with its locked command.
+            and all("argv" in c and c["argv"] == commands.get(c["suite"], c["argv"]) for c in task.get("checks", []))
+            and all(isinstance(a, dict) and a.get("label") in task["gates"] and argv(a.get("old"))
+                    and argv(a.get("new")) and isinstance(a.get("reason"), str) and filled(a["reason"])
+                    and a.get("stage") in ("active", "review") and sound_checks(a.get("checks"))
+                    for a in amendments))
 
 
 def well_formed(task):
-    """True when every field the commands read has the shape older versions wrote."""
+    """True when every field the commands read has the shape this or an older version wrote."""
     text = lambda value: isinstance(value, str) and value
-    strings = lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value)
     ok = (isinstance(task, dict) and all(text(task.get(key)) for key in ("ticket", "branch", "base"))
           and TICKET.fullmatch(task["ticket"]) is not None
           and task.get("stage") in ("active", "review", "done") and strings(task.get("roles"))
@@ -177,13 +231,13 @@ def well_formed(task):
     for key in ("sha", "checks", "reviews"):
         ok = ok and (key in task or task["stage"] == "active")
     if ok:
-        checks, reviews = task.get("checks", []), task.get("reviews", {})
-        ok = (isinstance(task.get("sha", ""), str) and isinstance(checks, list) and isinstance(reviews, dict)
-              and all(isinstance(c, dict) and isinstance(c.get("suite"), str) and "exit" in c
-                      and (c["exit"] is None or type(c["exit"]) is int)
-                      and isinstance(c.get("started", True), bool) for c in checks)
+        reviews = task.get("reviews", {})
+        ok = (isinstance(task.get("sha", ""), str) and sound_checks(task.get("checks", []))
+              and isinstance(reviews, dict)
               and all(isinstance(k, str) and isinstance(v, str) for k, v in reviews.items()))
-    return ok
+    if ok and "commands" in task:
+        return sound_commands(task)
+    return ok and "amendments" not in task
 
 
 def load(state):
@@ -197,15 +251,15 @@ def load(state):
         raise ValueError(damaged) from None
     require(isinstance(data, dict), damaged)
     if "format" not in data:
-        require(well_formed(data), damaged)
+        require(well_formed(data) and "commands" not in data, damaged)
         return data
     require(not (type(data["format"]) is int and data["format"] > FORMAT),
             f"Checkpoint format {data['format']} is not supported by this /ua (format {FORMAT}). "
             "Update /ua. The checkpoint was left untouched.")
     task = data.get("task")
-    require(type(data["format"]) is int and data["format"] == FORMAT and well_formed(task)
-            and "gates" in task and data.get("ticket") == task["ticket"]
-            and data.get("stage") == locked_stage(task), damaged)
+    require(type(data["format"]) is int and well_formed(task) and "gates" in task
+            and data.get("ticket") == task["ticket"]
+            and (data["format"], data.get("stage")) == envelope(task), damaged)
     return task
 
 
@@ -213,7 +267,8 @@ def save(state, task):
     if "gates" in task:
         # Older versions see no branch and a stage they cannot act on, so they refuse and
         # keep the file.
-        task = dict(format=FORMAT, ticket=task["ticket"], stage=locked_stage(task), task=task)
+        number, stage = envelope(task)
+        task = dict(format=number, ticket=task["ticket"], stage=stage, task=task)
     temp = state.with_suffix(".tmp")
     temp.write_text(json.dumps(task, indent=2), encoding="utf8")
     os.replace(temp, state)
@@ -397,7 +452,11 @@ def main():
     start.add_argument("--gate", action="append", default=[], help="Required check label, repeatable")
     adopt = actions.add_parser("adopt", help="Declare gates for a task started without any")
     adopt.add_argument("--gate", action="append", default=[], help="Required check label, repeatable")
-    check = actions.add_parser("check")
+    gate = actions.add_parser("gate", help="Set the command of a declared gate")
+    gate.add_argument("--label", required=True)
+    gate.add_argument("--reason", help="Required to change a command that is already set")
+    gate.add_argument("argv", nargs=argparse.REMAINDER, help="PROGRAM ARG... {junit} is a fresh report path")
+    check = actions.add_parser("check", help="Run a declared gate, or an extra check with PROGRAM ARG...")
     check.add_argument("--junit", type=Path, help="Fresh JUnit XML report from a trusted suite")
     check.add_argument("--label", required=True, help="Non-sensitive test suite identifier")
     check.add_argument("argv", nargs=argparse.REMAINDER)
@@ -407,6 +466,8 @@ def main():
     review.add_argument("evidence")
     args = parser.parse_args()
     action = args.action
+    if action in ("gate", "check") and args.argv[:1] == ["--"]:
+        args.argv = args.argv[1:]
     if action == "isolation":
         return isolation()
     if action == "design":
@@ -430,7 +491,7 @@ def main():
         dirty = is_dirty()
         if reading:
             name, existing = agent_branches(task)
-            policy = None if not task else "gates" if "gates" in task else "legacy"
+            policy = None if not task else "commands" if "commands" in task else "gates" if "gates" in task else "legacy"
             print(json.dumps(dict(task=task, policy=policy, branch=branch, head=head, dirty=dirty,
                                   gates=gate_states(task), agent_branch=name, agent_branches=existing,
                                   writer_active=lock.exists(),
@@ -460,7 +521,7 @@ def main():
             check_gates(args.gate)
             task = dict(ticket=args.ticket, criteria=args.criteria, branch=branch,
                         base=head, stage="active", risk=args.risk, size=args.size,
-                        roles=route(args.size, args.risk), gates=args.gate)
+                        roles=route(args.size, args.risk), gates=args.gate, commands={})
         else:
             require(task.get("branch") == branch, "Missing task or wrong branch")
             if action == "adopt":
@@ -469,8 +530,31 @@ def main():
                         "Declared gates cannot be changed")
                 check_gates(args.gate)
                 task["gates"] = args.gate  # checks, reviews, sha and attempts stay as recorded
+            elif action == "gate":
+                require("commands" in task, "This task was started without locked commands and finishes under its "
+                                            "own rules. Give the command to check instead")
+                require(task["stage"] in ("active", "review"), "Only an active or review task can set a command")
+                require(args.label in task["gates"], "Not a declared gate. Declared: " + ", ".join(task["gates"]))
+                require(args.argv, "Provide the command: gate --label LABEL PROGRAM ARG...")
+                old = task["commands"].get(args.label)
+                if old and old != args.argv:
+                    require(args.reason is not None and filled(args.reason),
+                            "This gate already has a command. Changing it needs --reason TEXT before the program")
+                    checks = task.get("checks", [])
+                    mine = [c for c in checks if c["suite"] == args.label]
+                    # A changed command must never clear a failure.
+                    require(all(c["exit"] == 0 or c.get("started", True) is False for c in mine),
+                            "This gate failed or was interrupted on the candidate. Use rework first")
+                    task.setdefault("amendments", []).append(dict(
+                        label=args.label, old=old, new=args.argv, reason=args.reason, stage=task["stage"], checks=mine))
+                    if mine:
+                        task["checks"] = [c for c in checks if c["suite"] != args.label]
+                task["commands"][args.label] = args.argv
             elif action == "submit":
                 require(task["stage"] == "active" and head != task["base"], "Need a new commit")
+                missing = [label for label in task["gates"] if label not in task["commands"]] if "commands" in task else []
+                require(not missing, "Gates without a command: " + ", ".join(missing)
+                        + ". Set each one with gate --label LABEL PROGRAM ARG...")
                 require(subprocess.call(["git", "merge-base", "--is-ancestor", task["base"], head]) == 0,
                         "Candidate does not contain the task base")
                 task.update(stage="review", sha=head, reviews={}, checks=[])
@@ -483,36 +567,43 @@ def main():
             else:
                 require(task["stage"] == "review" and task["sha"] == head, "Stale or missing candidate")
                 if action == "check":
-                    if args.argv[:1] == ["--"]:
-                        args.argv = args.argv[1:]
+                    locked = task.get("commands", {}).get(args.label)
+                    if locked:
+                        require(args.argv in ([], locked), "This gate is locked to another command. Run "
+                                "check --label LABEL without one, or change it with gate --label LABEL --reason TEXT")
+                        args.argv = locked
                     require(args.argv, "Provide a trusted local check command")
                     if args.junit:
                         require(not os.path.lexists(args.junit), "Use a new report path")
-                    # Only a command that never started is replaced by a corrected one.
-                    task["checks"] = [c for c in task["checks"] if not (
-                        c["suite"] == args.label and c.get("started", True) is False)]
-                    entry = dict(suite=args.label, exit=None)
-                    task["checks"].append(entry)
-                    save(state, task)
-                    try:
-                        result = subprocess.run(args.argv)
-                    except OSError:
-                        # Kept as NotRun, so it cannot vanish and let accept pass.
-                        entry["started"] = False
+                    token = "commands" in task and any(REPORT in arg for arg in args.argv)
+                    with (fresh_report(root) if token and not args.junit
+                          else contextlib.nullcontext(args.junit)) as junit:
+                        # Only a command that never started is replaced by a corrected one.
+                        task["checks"] = [c for c in task["checks"] if not (
+                            c["suite"] == args.label and c.get("started", True) is False)]
+                        entry = dict(suite=args.label, exit=None, argv=args.argv)
+                        task["checks"].append(entry)
                         save(state, task)
-                        raise
-                    require(head == git("rev-parse", "HEAD")
-                            and branch == current_branch()
-                            and not is_dirty(), "Checkout changed")
-                    if args.junit and result.returncode == 0:
-                        report = ET.parse(args.junit).getroot()
-                        cases = list(report.iter("testcase"))
-                        ran = sum(case.find("skipped") is None for case in cases)
-                        require(ran > 0, "No executed tests")
-                        require(not any(node.tag in ("failure", "error") for node in report.iter()),
-                                "JUnit reported failures")
-                        entry["executed"] = ran
-                    entry["exit"] = result.returncode
+                        try:
+                            result = subprocess.run([arg.replace(REPORT, str(junit)) for arg in args.argv]
+                                                    if token else args.argv)
+                        except OSError:
+                            # Kept as NotRun, so it cannot vanish and let accept pass.
+                            entry["started"] = False
+                            save(state, task)
+                            raise
+                        require(head == git("rev-parse", "HEAD")
+                                and branch == current_branch()
+                                and not is_dirty(), "Checkout changed")
+                        if junit and result.returncode == 0:
+                            report = ET.parse(junit).getroot()
+                            cases = list(report.iter("testcase"))
+                            ran = sum(case.find("skipped") is None for case in cases)
+                            require(ran > 0, "No executed tests")
+                            require(not any(node.tag in ("failure", "error") for node in report.iter()),
+                                    "JUnit reported failures")
+                            entry["executed"] = ran
+                        entry["exit"] = result.returncode
                 if action == "review":
                     require(args.sha == head and args.role in task["roles"] and args.evidence.strip(),
                             "Invalid review, role or SHA")
@@ -524,6 +615,9 @@ def main():
                             + ". Rerun an unstarted check or use rework.")
                     required = set(task["roles"]) - {"developer", "direct"}
                     require(required <= task["reviews"].keys(), "Missing review")
+                    for a in task.get("amendments", []):
+                        warn(f"Changed command of gate {a['label']} ({a['stage']}): {a['reason']}. "
+                             + " -> ".join(json.dumps(a[key], ensure_ascii=False) for key in ("old", "new")))
                     task["stage"] = "done"
                     if "gates" not in task:
                         print("Warning: legacy task without declared gates. Only the recorded checks counted.",

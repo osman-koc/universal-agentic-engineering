@@ -299,8 +299,8 @@ def run(root, args):
     verify(root, old)
     disclose(old, package)
     if command == "rollback" and format_of(package) < format_of(old):
-        print("Tasks with declared gates saved by this version stay locked in the older version "
-              "until you update again or abandon them. Nothing is lost.")
+        print("Unfinished tasks saved by this version stay locked in the older version until you update "
+              "again. Finished tasks do not block it. Nothing is lost.")
     try:
         path = state / "install-id"
         if path.exists():

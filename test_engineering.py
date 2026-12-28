@@ -1,5 +1,6 @@
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -23,6 +24,11 @@ FIXTURES = BASE / "fixtures"
 
 
 class Workflow(unittest.TestCase):
+    PASS = [sys.executable, "-c", "pass"]
+    # Locked commands whose outcome a test sets through a file, because the command itself is fixed.
+    CODE = [sys.executable, "-c", "import pathlib; raise SystemExit(int(pathlib.Path('.git/code').read_text()))"]
+    JUNIT = [sys.executable, "-c", "import shutil, sys; shutil.copyfile('.git/content', sys.argv[1])", "{junit}"]
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -47,14 +53,15 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("Traceback", p.stderr)
         return p.stdout
 
-    def candidate(self, risk="low", gate="fixture"):
+    def candidate(self, risk="low", gate="fixture", command=None):
         self.cli("start", "T1", "S", risk, "sample must change", "--gate", gate)
+        self.cli("gate", "--label", gate, *(command or self.CODE))
         self.commit("updated")
         self.cli("submit")
 
     def check(self, code=0):
-        self.cli("check", "--label", "fixture", sys.executable, "-c",
-                 f"raise SystemExit({code})", ok=code == 0)
+        (self.root / ".git/code").write_text(str(code))
+        self.cli("check", "--label", "fixture", *self.CODE, ok=code == 0)
 
     def test_setup_preserves(self):
         path = self.root / "AGENTS.md"
@@ -124,24 +131,24 @@ class Workflow(unittest.TestCase):
 
     def junit(self, content, ok):
         report = self.root / ".git" / "report.xml"
-        self.cli("check", "--label", "unit", "--junit", str(report), sys.executable,
-                 "-c", f"from pathlib import Path; Path({str(report)!r}).write_text({content!r})", ok=ok)
+        (self.root / ".git/content").write_text(content)
+        self.cli("check", "--label", "unit", "--junit", str(report), ok=ok)
         self.cli("accept", ok=ok)
 
     def test_zero(self):
-        self.candidate(gate="unit")
+        self.candidate(gate="unit", command=self.JUNIT)
         self.junit("<testsuite/>", False)
 
     def test_skipped(self):
-        self.candidate(gate="unit")
+        self.candidate(gate="unit", command=self.JUNIT)
         self.junit("<testsuite><testcase><skipped/></testcase></testsuite>", False)
 
     def test_count(self):
-        self.candidate(gate="unit")
+        self.candidate(gate="unit", command=self.JUNIT)
         self.junit("<testsuite><testcase/></testsuite>", True)
 
     def test_hidden_error(self):
-        self.candidate(gate="unit")
+        self.candidate(gate="unit", command=self.JUNIT)
         self.junit("<testsuite><testcase><failure/></testcase></testsuite>", False)
 
     def state(self):
@@ -167,7 +174,7 @@ class Workflow(unittest.TestCase):
         self.cli("start", "T1", "S", "high", "again", "--gate", "fixture")
 
     def test_separator_and_unknown_command(self):
-        self.candidate()
+        self.stage("review", by="alpha10", gates=["fixture"])
         self.cli("check", "--label", "fixture", "no-such-command-uaef", ok=False)
         entry = self.state()["task"]["checks"][0]
         self.assertEqual((entry["exit"], entry["started"]), (None, False))
@@ -203,9 +210,7 @@ class Workflow(unittest.TestCase):
         self.cli("accept")
 
     def test_gate_partial_and_never_run(self):
-        self.cli("start", "T1", "S", "low", "sample", "--gate", "a", "--gate", "b")
-        self.commit("updated")
-        self.cli("submit")
+        self.stage("review", by="alpha10", gates=["a", "b"])
         self.cli("accept", ok=False)
         self.cli("check", "--label", "a", sys.executable, "-c", "pass")
         self.assertEqual(self.state()["gates"], {"a": "Passed", "b": "NotRun"})
@@ -349,6 +354,7 @@ class Workflow(unittest.TestCase):
         path = Path(self.git("rev-parse", "--absolute-git-dir")) / "uaef" / "checkpoint.json"
         task = json.loads(path.read_text())["task"]  # saved wrapped, because it has gates
         task.pop("gates")  # a checkpoint written before gates existed
+        task.pop("commands")
         path.write_text(json.dumps(task))
         self.cli("accept", ok=False)
         self.assertEqual(self.state()["gates"], {"fixture": "Failed"})
@@ -468,7 +474,7 @@ class Workflow(unittest.TestCase):
 
 
     # Checkpoints across versions. Old CLIs are exact copies of the tagged files.
-    OLD = {"alpha4": FIXTURES / "engineering_alpha4.py", "alpha6": FIXTURES / "engineering_alpha6.py"}
+    OLD = {name: FIXTURES / f"engineering_{name}.py" for name in ("alpha4", "alpha6", "alpha10")}
 
     def old_cli(self, name, *args):
         return subprocess.run([sys.executable, self.OLD[name], *args], cwd=self.root,
@@ -483,59 +489,72 @@ class Workflow(unittest.TestCase):
     def path(self):
         return self.root / ".git" / "uaef" / "checkpoint.json"
 
-    def stage(self, stage):
-        """A gated task (unit, integration) in the given stage, written by the new CLI."""
-        self.cli("start", "T1", "S", "low", "sample must change", "--gate", "unit", "--gate", "integration")
+    def stage(self, stage, by="new", gates=("unit", "integration")):
+        """A gated task in the given stage, written by the new CLI or started by alpha.10."""
+        if by == "new":
+            self.cli("start", "T1", "S", "low", "sample must change", *[x for g in gates for x in ("--gate", g)])
+            for label in gates:
+                self.cli("gate", "--label", label, *self.PASS)
+        else:
+            self.start_old(by, gates=gates)
         if stage == "active":
             return
-        self.commit("updated")
+        self.commit(f"updated by {by} to {stage}")
         self.cli("submit")
         if stage == "review":
             return
-        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
-        self.cli("check", "--label", "integration", sys.executable, "-c", "pass")
+        for label in gates:
+            self.cli("check", "--label", label, *self.PASS)
         self.cli("accept")
 
     def mutations(self, name):
         sha = self.git("rev-parse", "HEAD")
-        gate = ["--gate", "g"] if name == "alpha6" else []
+        gate = ["--gate", "g"] if name != "alpha4" else []
         return [["accept"], ["rework"], ["submit"], ["check", "--label", "unit", sys.executable, "-c", "pass"],
                 ["review", "tester", sha, "evidence"], ["start", "T2", "S", "low", "other", *gate]]
 
     def test_old_cli_refuses_wrapped_task(self):
-        for stage in ["active", "review"]:
-            with self.subTest(stage=stage):
-                self.stage(stage)
+        # Format 3 locks out every older version, format 2 (saved by alpha.10) those before alpha.7.
+        for stage, by in [("active", "new"), ("review", "new"), ("active", "alpha10"), ("review", "alpha10")]:
+            with self.subTest(stage=stage, by=by):
+                self.stage(stage, by=by)
                 if stage == "review":  # the reported case: only the unit gate has run
-                    self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
+                    self.cli("check", "--label", "unit", *self.PASS)
                 before = self.path.read_bytes()
-                for name in self.OLD:
-                    for args in self.mutations(name):
+                for name in [n for n in self.OLD if n != by]:
+                    for args in self.mutations(name) + ([["abandon", "x"], ["status"]] if name == "alpha10" else []):
                         result = self.old_cli(name, *args)
                         self.assertNotEqual(result.returncode, 0, (name, args))
                         self.assertEqual(self.path.read_bytes(), before, (name, args))
+                        self.assertNotIn("Traceback", result.stderr)
                 data = json.loads(self.path.read_text())
-                self.assertEqual((data["format"], data["task"]["gates"]), (2, ["unit", "integration"]))
-                self.assertTrue(data["stage"].startswith("locked: finish with /ua"))
+                self.assertEqual((data["format"], data["task"]["gates"]),
+                                 (3 if by == "new" else 2, ["unit", "integration"]))
+                self.assertEqual(data["stage"], "locked: finish with /ua 6.0.0-alpha." + (
+                    "11" if by == "new" else "7") + " or newer, or abandon")
                 if stage == "review":
                     # The new CLI continues. Only the unit gate has run, so acceptance must still refuse.
                     self.cli("accept", ok=False)
-                    self.cli("check", "--label", "integration", sys.executable, "-c", "pass")
+                    self.cli("check", "--label", "integration", *self.PASS)
                     self.cli("accept")
                 else:
                     self.commit("updated")
                     self.cli("submit")
                     self.cli("abandon", "next case")
-                    self.git("reset", "-q", "--hard", "HEAD~1")
+                self.git("reset", "-q", "--hard", "HEAD~1")
 
     def test_old_cli_can_start_after_done(self):
         for name in self.OLD:
             with self.subTest(name=name):
                 self.stage("done")
                 self.assertEqual(json.loads(self.path.read_text())["stage"], "done")
-                self.start_old(name, "T2", ["g"] if name == "alpha6" else [])
+                if name == "alpha10":  # it reads the finished task as valid
+                    status = json.loads(self.old_cli(name, "status").stdout)
+                    self.assertEqual((status["policy"], status["gates"]),
+                                     ("gates", {"unit": "Passed", "integration": "Passed"}))
+                self.start_old(name, "T2", ["g"] if name != "alpha4" else [])
                 self.assertEqual(self.state()["task"]["ticket"], "T2")
-                self.assertEqual(self.state()["policy"], "gates" if name == "alpha6" else "legacy")
+                self.assertEqual(self.state()["policy"], "gates" if name != "alpha4" else "legacy")
                 self.cli("abandon", "next case")
                 self.git("reset", "-q", "--hard", "HEAD~1")
 
@@ -587,11 +606,11 @@ class Workflow(unittest.TestCase):
     def test_unknown_format_is_refused_untouched(self):
         self.stage("review")
         data = json.loads(self.path.read_text())
-        data["format"] = 3
+        data["format"] = 4
         self.path.write_text(json.dumps(data))
         before = self.path.read_bytes()
         for args in [["status"], ["resume"], ["accept"], ["abandon", "x"], ["adopt", "--gate", "a"],
-                     ["start", "T2", "S", "low", "x", "--gate", "a"], ["submit"]]:
+                     ["gate", "--label", "unit", "x"], ["start", "T2", "S", "low", "x", "--gate", "a"], ["submit"]]:
             result = subprocess.run([sys.executable, BASE / "engineering.py", *args], cwd=self.root,
                                     text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0, args)
@@ -602,9 +621,10 @@ class Workflow(unittest.TestCase):
 
     def test_policy(self):
         self.assertIsNone(self.state()["policy"])
-        self.stage("active")
-        self.assertEqual(self.state()["policy"], "gates")
-        self.cli("abandon", "x")
+        for by, policy in [("new", "commands"), ("alpha10", "gates")]:
+            self.stage("active", by=by)
+            self.assertEqual(self.state()["policy"], policy)
+            self.cli("abandon", "x")
         self.start_old("alpha4")
         self.assertEqual(self.state()["policy"], "legacy")
 
@@ -650,112 +670,132 @@ class Workflow(unittest.TestCase):
         return subprocess.run([sys.executable, BASE / "engineering.py", *args], cwd=self.root,
                               text=True, capture_output=True)
 
-    def test_damaged_checkpoints_are_refused_untouched(self):
-        self.stage("review")
-        good = json.loads(self.path.read_text())
+    # How a task is stored: flat and format 2 without commands (alpha.10 and older), format 3 with them.
+    FORMS = {"flat": "alpha10", 2: "alpha10", 3: "new"}
 
-        def variant(change):
-            data = json.loads(json.dumps(good))
-            change(data)
-            return json.dumps(data)
-        cases = ["", "{", "[]", "null", "7", '"x"', b"\xff\xfe".decode("latin1"),
-                 variant(lambda d: d.update(format=2.0)), variant(lambda d: d.update(format=True)),
-                 variant(lambda d: d.update(format="2")), variant(lambda d: d.update(format=1)),
-                 variant(lambda d: d.update(task={})), variant(lambda d: d.pop("task")),
-                 variant(lambda d: d["task"].pop("gates")), variant(lambda d: d["task"].update(gates=[])),
-                 variant(lambda d: d["task"].update(gates="unit")),
-                 variant(lambda d: d.update(ticket="T9")), variant(lambda d: d.update(ticket="")),
-                 variant(lambda d: d.update(stage="review")), variant(lambda d: d.update(stage="done")),
-                 variant(lambda d: d["task"].update(stage="")), variant(lambda d: d["task"].update(stage=3)),
-                 json.dumps({"ticket": "T1"}), json.dumps({"stage": "active", "ticket": 5})]
-        for text in cases:
+    def stored(self, task, form):
+        lock = {2: engineering.LOCKED, 3: engineering.LOCKED_COMMANDS}
+        return task if form == "flat" else dict(format=form, ticket=task.get("ticket"), stage=lock[form], task=task)
+
+    def sound(self, stage, check=False):
+        """Form -> a task that loads in this form, so a case below fails for its own reason only."""
+        tasks = {}
+        for by in ("alpha10", "new"):
+            self.stage(stage, by=by)
+            if check:
+                self.cli("check", "--label", "unit", *self.PASS)
+            tasks[by] = json.loads(self.path.read_text())["task"]
+            self.cli("abandon", "copied")
+        found = {form: tasks[by] for form, by in self.FORMS.items()}
+        for form, task in found.items():
+            self.path.write_text(json.dumps(self.stored(task, form)))
+            self.assertEqual(self.state()["task"], task)
+        return found
+
+    def assert_damaged(self, data, commands=(["status"], ["resume"], ["accept"], ["abandon", "x"])):
+        raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.path.write_bytes(raw)
+        for args in commands:
+            result = self.run_new(*args)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn("damaged", result.stderr)
+            self.assertIn("checkpoint.json", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(self.path.read_bytes(), raw)
+        self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
+
+    def test_damaged_checkpoints_are_refused_untouched(self):
+        for text in ["", "{", "[]", "null", "7", '"x"', b"\xff\xfe".decode("latin1"),
+                     json.dumps({"ticket": "T1"}), json.dumps({"stage": "active", "ticket": 5})]:
             with self.subTest(text=text[:60]):
-                self.path.write_bytes(text.encode("latin1"))
-                before = self.path.read_bytes()
-                for args in [["status"], ["resume"], ["accept"], ["abandon", "x"]]:
-                    result = self.run_new(*args)
-                    self.assertNotEqual(result.returncode, 0, args)
-                    self.assertIn("damaged", result.stderr)
-                    self.assertIn("checkpoint.json", result.stderr)
-                    self.assertNotIn("Traceback", result.stderr)
-                    self.assertEqual(self.path.read_bytes(), before)
-                self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
+                self.path.parent.mkdir(exist_ok=True)
+                self.assert_damaged(text.encode("latin1"))
+        self.path.unlink()
+        for form, task in self.sound("review").items():
+            if form == "flat":
+                continue
+            good = self.stored(task, form)
+            for changes in [dict(format=float(form)), dict(format=True), dict(format=str(form)), dict(format=1),
+                            dict(format=5 - form), dict(task={}), dict(task=None), dict(task=dict(task, gates=[])),
+                            dict(task=dict(task, gates="unit")), dict(ticket="T9"), dict(ticket=""),
+                            dict(task={k: v for k, v in task.items() if k != "gates"}),
+                            dict(stage="review"), dict(stage="done"), dict(task=dict(task, stage="")),
+                            dict(task=dict(task, stage=3)), dict(task=dict(task, stage="done"), stage="done")
+                            if form == 3 else dict(stage=engineering.LOCKED_COMMANDS)]:
+                with self.subTest(form=form, changes=str(changes)[:60]):
+                    self.assert_damaged(dict(good, **changes))
 
     def test_wrong_shaped_fields_are_refused_untouched(self):
-        self.stage("review")
-        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
-        task = json.loads(self.path.read_text())["task"]
-        check = task["checks"][0]
         gone = object()  # the field is missing
-        table = {
-            "gates": [[["a"]], [[1]], [["a", "a"]], [[""]], [[" a"]], [[]], "unit", [None]],
-            "stage": ["bogus", "accepted", None, 3, gone],
-            "ticket": ["", 5, None, gone], "branch": ["", None, 5, gone], "base": ["", None, 5, gone],
-            "roles": ["developer", [1], [["x"]], None, gone],
-            "sha": [5, None, gone],
-            "checks": ["x", None, gone, [1], [{}], [dict(check, suite=5)], [{"suite": "unit"}],
-                       [dict(check, exit="0")], [dict(check, exit=True)], [dict(check, started="no")]],
-            "reviews": [[], None, gone, {"tester": 1}, {"tester": ["x"]}], "attempts": ["x", {}],
-        }
-        for key, values in table.items():
-            for value in values:
-                for wrapped in (True, False):
-                    with self.subTest(key=key, value=value, wrapped=wrapped):
+        for form, task in self.sound("review", check=True).items():
+            check = task["checks"][0]
+            table = {
+                "gates": [[["a"]], [[1]], [["a", "a"]], [[""]], [[" a"]], [[]], "unit", [None]],
+                "stage": ["bogus", "accepted", None, 3, gone],
+                "ticket": ["", 5, None, gone], "branch": ["", None, 5, gone], "base": ["", None, 5, gone],
+                "roles": ["developer", [1], [["x"]], None, gone],
+                "sha": [5, None, gone],
+                "checks": ["x", None, gone, [1], [{}], [dict(check, suite=5)], [{"suite": "unit"}],
+                           [dict(check, exit="0")], [dict(check, exit=True)], [dict(check, started="no")],
+                           [dict(check, argv="x")], [dict(check, argv=[])], [dict(check, argv=[1])]],
+                "reviews": [[], None, gone, {"tester": 1}, {"tester": ["x"]}], "attempts": ["x", {}],
+            }
+            for key, values in table.items():
+                for value in values:
+                    with self.subTest(key=key, value=value, form=form):
                         bad = {k: v for k, v in task.items() if k != key}
                         if value is not gone:
                             bad[key] = value
-                        data = dict(format=2, ticket="T1", stage=engineering.LOCKED, task=bad) if wrapped else bad
-                        self.path.write_text(json.dumps(data))
-                        before = self.path.read_bytes()
-                        for args in [["status"], ["resume"], ["accept"], ["abandon", "x"]]:
-                            result = self.run_new(*args)
-                            self.assertNotEqual(result.returncode, 0, args)
-                            self.assertIn("damaged", result.stderr)
-                            self.assertNotIn("Traceback", result.stderr)
-                            self.assertEqual(self.path.read_bytes(), before)
+                        self.assert_damaged(self.stored(bad, form))
         done = {k: v for k, v in task.items() if k != "sha"}  # a done task needs its evidence too
-        self.path.write_text(json.dumps(dict(done, stage="done")))
+        self.path.write_text(json.dumps(dict(format=2, ticket="T1", stage="done", task=dict(done, stage="done"))))
         self.assertIn("damaged", self.run_new("status").stderr)
 
+    def test_wrong_shaped_commands_are_refused_untouched(self):
+        task = self.sound("review", check=True)[3]
+        run = self.PASS
+        amendment = dict(label="unit", old=["a"], new=run, reason="typo", stage="active", checks=[])
+        ok = dict(task, amendments=[amendment])
+        self.path.write_text(json.dumps(self.stored(ok, 3)))
+        self.assertEqual(self.state()["task"], ok)
+        table = {
+            "commands": [None, [], "x", {}, {"unit": run}, {"unit": run, "integration": []},
+                         {"unit": run, "integration": "x"}, {"unit": run, "integration": [1]},
+                         {"unit": run, "integration": run, "other": run}],
+            "checks": [[dict(task["checks"][0], argv=["true"])], [dict(suite="unit", exit=0)],
+                       [dict(suite="extra", exit=0)]],
+            "amendments": [None, {}, ["x"], [{}]] + [[dict(amendment, **change)] for change in [
+                dict(label="other"), dict(label=1), dict(old=[]), dict(old="x"), dict(new=None), dict(reason=" "),
+                dict(reason=1), dict(stage="done"), dict(checks=None), dict(checks=[{}])]]}
+        for key, values in table.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.assert_damaged(self.stored(dict(task, **{key: value}), 3), [["status"], ["accept"]])
+        for data in [dict(task), self.stored(task, 2), dict(self.stored(dict(task, stage="done"), 2)),
+                     self.stored({k: v for k, v in task.items() if k != "commands"}, 3),
+                     dict(self.stored(dict(task, stage="done"), 3), stage="done"),
+                     {k: v for k, v in ok.items() if k != "commands"}, dict(task, stage="done")]:
+            with self.subTest(keys=list(data)):
+                self.assert_damaged(data, [["status"], ["accept"], ["start", "T2", "S", "low", "x", "--gate", "a"]])
+
     def test_malformed_gate_lists_are_refused_untouched(self):
-        self.stage("review")
-        self.cli("check", "--label", "unit", sys.executable, "-c", "pass")
-        task = json.loads(self.path.read_text())["task"]
-        for gates in ([], ["a", "a"], [""], [" a"], ["a "], ["a", ""]):
-            for wrapped in (True, False):
-                with self.subTest(gates=gates, wrapped=wrapped):
-                    bad = dict(task, gates=gates)
-                    data = dict(format=2, ticket="T1", stage=engineering.LOCKED, task=bad) if wrapped else bad
-                    self.path.write_text(json.dumps(data))
-                    before = self.path.read_bytes()
-                    for args in [["status"], ["resume"], ["accept"], ["abandon", "x"]]:
-                        result = self.run_new(*args)
-                        self.assertNotEqual(result.returncode, 0, args)
-                        self.assertIn("damaged", result.stderr)
-                        self.assertNotIn("Traceback", result.stderr)
-                        self.assertEqual(self.path.read_bytes(), before)
+        for form, task in self.sound("review", check=True).items():
+            for gates in ([], ["a", "a"], [""], [" a"], ["a "], ["a", ""]):
+                with self.subTest(gates=gates, form=form):
+                    self.assert_damaged(self.stored(dict(task, gates=gates), form))
 
     def test_active_task_fields_and_ticket_names_are_validated(self):
-        self.stage("active")
-        task = json.loads(self.path.read_text())["task"]
-        for key, value in [("checks", [{"suite": 1}]), ("checks", "x"), ("sha", 5), ("reviews", []),
-                           ("ticket", "a/b"), ("ticket", "../x"), ("ticket", "T 1")]:
-            for wrapped in (True, False):
-                with self.subTest(key=key, value=value, wrapped=wrapped):
-                    bad = dict(task, **{key: value})
-                    data = dict(format=2, ticket=bad["ticket"], stage=engineering.LOCKED, task=bad) if wrapped else bad
-                    self.path.write_text(json.dumps(data))
-                    before = self.path.read_bytes()
-                    for args in [["status"], ["abandon", "x"]]:
-                        result = self.run_new(*args)
-                        self.assertNotEqual(result.returncode, 0, args)
-                        self.assertIn("damaged", result.stderr)
-                        self.assertNotIn("Traceback", result.stderr)
-                    self.assertEqual(self.path.read_bytes(), before)
-        self.assertFalse(list((self.root / ".git/uaef").glob("abandoned-*")))
+        tasks = self.sound("active")
+        saved = len(list((self.root / ".git/uaef").glob("abandoned-*")))
+        for form, task in tasks.items():
+            for key, value in [("checks", [{"suite": 1}]), ("checks", "x"), ("sha", 5), ("reviews", []),
+                               ("ticket", "a/b"), ("ticket", "../x"), ("ticket", "T 1")]:
+                with self.subTest(key=key, value=value, form=form):
+                    self.assert_damaged(self.stored(dict(task, **{key: value}), form), [["status"], ["abandon", "x"]])
+        self.assertEqual(len(list((self.root / ".git/uaef").glob("abandoned-*"))), saved)
 
     def test_real_older_checkpoints_load_at_every_stage(self):
-        for name, gates in [("alpha4", []), ("alpha6", ["unit"])]:
+        for name, gates in [("alpha4", []), ("alpha6", ["unit"]), ("alpha10", ["unit"])]:
             with self.subTest(name=name):
                 self.start_old(name, gates=gates)
                 self.assertEqual(self.state()["task"]["stage"], "active")
@@ -781,7 +821,7 @@ class Workflow(unittest.TestCase):
     def test_wrapper_with_float_or_bool_format_is_not_accepted_as_two(self):
         self.stage("active")
         data = json.loads(self.path.read_text())
-        for value in (2.0, True):
+        for value in (3.0, 2.0, True):
             data["format"] = value
             self.path.write_text(json.dumps(data))
             self.assertNotEqual(self.run_new("status").returncode, 0)
@@ -801,7 +841,8 @@ class Workflow(unittest.TestCase):
                 self.path.write_text(json.dumps(data))
                 before = self.path.read_bytes()
                 sha = self.git("rev-parse", "HEAD")
-                for args in [["accept"], ["rework"], ["submit"], ["adopt", "--gate", "z"], ["review", "tester", sha, "e"],
+                for args in [["accept"], ["rework"], ["submit"], ["adopt", "--gate", "z"],
+                             ["gate", "--label", "unit", "x"], ["review", "tester", sha, "e"],
                              ["check", "--label", "a", sys.executable, "-c", "pass"],
                              ["start", "T2", "S", "low", "x", "--gate", "a"]]:
                     result = self.run_new(*args)
@@ -816,6 +857,245 @@ class Workflow(unittest.TestCase):
                                           key=lambda p: p.stat().st_mtime_ns)[-1].read_text())
                 self.assertEqual((saved["task"] if gated else saved)["abandoned"], "first reason")
                 self.git("reset", "-q", "--hard", "HEAD~1")
+
+    # Locked gate commands.
+    def test_first_command_is_stored_and_a_change_needs_a_reason(self):
+        self.cli("gate", "--label", "unit", "x", ok=False)  # no task
+        self.cli("start", "T1", "S", "low", "x", "--gate", "unit", "--gate", "a=b")
+        self.assertEqual(self.state()["task"]["commands"], {})
+        for args in [["--label", "unit"], ["--label", "unit", "--"], ["--label", "other", "x"], ["--label", "a", "x"]]:
+            before = self.path.read_bytes()
+            self.cli("gate", *args, ok=False)
+            self.assertEqual(self.path.read_bytes(), before)
+        self.cli("gate", "--label", "a=b", "--", "tool", "--reason", "part of the command")
+        self.cli("gate", "--label", "unit", "tool", "-v")
+        self.assertEqual(self.state()["task"]["commands"],
+                         {"a=b": ["tool", "--reason", "part of the command"], "unit": ["tool", "-v"]})
+        before = self.path.read_bytes()
+        self.cli("gate", "--label", "unit", "tool", "-v")  # the same command changes nothing
+        self.cli("gate", "--label", "unit", "--reason", "x", "tool", "-v")
+        self.cli("gate", "--label", "unit", "tool", ok=False)
+        self.cli("gate", "--label", "unit", "--reason", " ", "tool", ok=False)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.cli("gate", "--label", "unit", "--reason", "typo", "tool")
+        task = self.state()["task"]
+        self.assertEqual(task["commands"]["unit"], ["tool"])
+        self.assertEqual(task["amendments"], [dict(label="unit", old=["tool", "-v"], new=["tool"], reason="typo",
+                                                   stage="active", checks=[])])
+        self.git("switch", "-qc", "other")
+        self.cli("gate", "--label", "unit", "--reason", "x", "z", ok=False)
+
+    def test_submit_needs_every_command(self):
+        self.cli("start", "T1", "S", "low", "x", "--gate", "unit", "--gate", "lint", "--gate", "build")
+        self.cli("gate", "--label", "lint", "x")
+        self.commit("updated")
+        result = self.run_new("submit")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unit, build", result.stderr)
+        self.assertNotIn("lint", result.stderr)
+        self.assertIn("gate --label LABEL PROGRAM ARG...", result.stderr)
+        self.assertEqual(self.state()["task"]["stage"], "active")
+        for label in ("unit", "build"):
+            self.cli("gate", "--label", label, "x")
+        self.cli("submit")
+
+    def test_another_command_cannot_pass_a_locked_gate(self):
+        self.candidate()
+        (self.root / ".git/code").write_text("0")
+        ran = self.root / ".git/ran"
+        before = self.path.read_bytes()
+        for argv in [[sys.executable, "-c", f"open({str(ran)!r}, 'w')"], [*self.CODE, "x"], self.CODE[:-1]]:
+            result = self.run_new("check", "--label", "fixture", *argv)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("locked", result.stderr)
+            self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(ran.exists())
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "extra", ok=False)  # an undeclared check has no stored command
+        self.cli("check", "--label", "extra", "--", *self.PASS)
+        self.cli("check", "--label", "fixture")
+        self.assertEqual([(c["suite"], c["exit"], c["argv"]) for c in self.state()["task"]["checks"]],
+                         [("extra", 0, self.PASS), ("fixture", 0, self.CODE)])
+        self.cli("accept")
+
+    def test_amendment_after_a_pass_needs_a_new_run(self):
+        self.candidate()
+        self.check()
+        self.cli("check", "--label", "extra", *self.PASS)
+        old = self.state()["task"]["checks"]
+        self.cli("gate", "--label", "fixture", *self.PASS, ok=False)
+        self.assertEqual(self.state()["task"]["checks"], old)
+        self.cli("gate", "--label", "fixture", "--reason", "wider\x1b[2J\u202e scope", *self.PASS)
+        status = self.state()
+        self.assertEqual(status["gates"], {"fixture": "NotRun", "extra": "Passed"})
+        amendment = status["task"]["amendments"][0]
+        self.assertEqual((amendment["stage"], amendment["checks"], amendment["old"]), ("review", old[:1], self.CODE))
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "fixture")
+        result = self.run_new("accept")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for part in ["fixture", "wider\\x1b[2J\\u202e scope", "'.git/code'", '"pass"']:
+            self.assertIn(part, result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
+        self.assertEqual(self.state()["task"]["amendments"], [amendment])
+        self.cli("gate", "--label", "fixture", "--reason", "late", "x", ok=False)
+
+    def test_amendment_never_clears_a_failure(self):
+        self.candidate()
+        for change in ["failed", "failed, then passed", "interrupted"]:
+            with self.subTest(change=change):
+                if change == "interrupted":
+                    self.check()
+                    data = json.loads(self.path.read_text())
+                    data["task"]["checks"][0]["exit"] = None  # what a killed check leaves behind
+                    self.path.write_text(json.dumps(data))
+                else:
+                    self.check(4)
+                if change == "failed, then passed":
+                    self.check()
+                before = self.path.read_bytes()
+                result = self.run_new("gate", "--label", "fixture", "--reason", "x", *self.PASS)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("rework", result.stderr)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.cli("rework")
+                self.cli("submit")
+        self.cli("rework")
+        self.cli("gate", "--label", "fixture", "--reason", "x", *self.PASS)
+        self.cli("submit")
+        self.cli("rework")
+        task = self.state()["task"]
+        self.assertEqual((len(task["amendments"]), len(task["attempts"]), task["attempts"][0]["checks"][0]["exit"]),
+                         (1, 5, 4))
+
+    def test_amendment_after_a_command_that_never_started(self):
+        self.candidate(command=["no-such-command-uaef"])
+        self.cli("check", "--label", "fixture", ok=False)
+        entry = dict(suite="fixture", exit=None, argv=["no-such-command-uaef"], started=False)
+        self.assertEqual(self.state()["task"]["checks"], [entry])
+        self.cli("gate", "--label", "fixture", "--reason", "typo", *self.PASS)
+        task = self.state()["task"]
+        self.assertEqual((task["checks"], task["amendments"][0]["checks"]), ([], [entry]))
+        self.cli("accept", ok=False)
+        self.cli("check", "--label", "fixture")
+        self.cli("accept")
+
+    def test_arguments_are_stored_and_passed_unchanged(self):
+        args = ["C:\\Program Files\\my tool\\", 'say "hi"', "it's", "a=b", "$HOME", "%PATH%", "*", "", "a\\\"b", "\u0131\u015f", "--"]
+        code = "import json, pathlib, sys; pathlib.Path('.git/args').write_text(json.dumps(sys.argv[1:]))"
+        command = [sys.executable, "-c", code, *args]
+        self.candidate(command=command)
+        self.assertEqual(self.state()["task"]["commands"]["fixture"], command)
+        self.cli("check", "--label", "fixture")
+        self.assertEqual(json.loads((self.root / ".git/args").read_text()), args)
+        self.cli("check", "--label", "fixture", *command)
+        self.cli("accept")
+
+    REPORT = ("import pathlib, sys; path = sys.argv[1].partition('=')[2]; pathlib.Path('.git/where').write_text(path); "
+              "text = pathlib.Path('.git/content').read_text(); text and pathlib.Path(path).write_text(text); "
+              "raise SystemExit(int(pathlib.Path('.git/code').read_text()))")
+
+    def test_junit_token_gets_a_fresh_report_that_is_removed(self):
+        command = [sys.executable, "-c", self.REPORT, "--junitxml={junit}"]
+        good = "<testsuite><testcase/></testsuite>"
+        self.candidate(command=command)
+        seen = set()
+        for content, code, executed in [
+                (good, 0, 1), (good, 3, None), ("", 0, None), ("<broken", 0, None), ("<testsuite/>", 0, None),
+                ("<testsuite><testcase><failure/></testcase></testsuite>", 0, None)]:
+            with self.subTest(content=content, code=code):
+                (self.root / ".git/content").write_text(content)
+                (self.root / ".git/code").write_text(str(code))
+                self.cli("check", "--label", "fixture", ok=executed is not None)
+                entry = self.state()["task"]["checks"][-1]
+                self.assertEqual((entry["argv"], entry.get("executed"), entry["exit"]),
+                                 (command, executed, 0 if executed else code or None))
+                self.assertIs(entry.get("started", True), True)
+                where = Path((self.root / ".git/where").read_text())
+                self.assertFalse(where.parent.exists())
+                self.assertNotIn(self.root.resolve(), where.resolve().parents)
+                seen.add(where)
+                self.cli("accept", ok=False) if executed is None else None
+                self.cli("rework")
+                self.cli("submit")
+        self.assertEqual(len(seen), 6)
+        (self.root / ".git/content").write_text(good)
+        (self.root / ".git/code").write_text("0")
+        self.cli("check", "--label", "extra", *command)  # the same for an undeclared check
+        self.assertEqual(self.state()["task"]["checks"][-1]["executed"], 1)
+        self.assertFalse(Path((self.root / ".git/where").read_text()).parent.exists())
+        report = self.root / ".git/report.xml"
+        self.cli("check", "--label", "fixture", "--junit", str(report))
+        self.assertEqual((self.root / ".git/where").read_text(), str(report))
+        self.assertTrue(report.exists())
+        self.cli("accept")
+
+    def test_junit_report_is_never_placed_in_the_checkout(self):
+        self.candidate(command=[*self.PASS, "{junit}"])
+        inside = self.root / ".git" / "tmp"
+        inside.mkdir()
+        before = self.path.read_bytes()
+        result = subprocess.run([sys.executable, BASE / "engineering.py", "check", "--label", "fixture"],
+                                env=dict(os.environ, TMPDIR=str(inside), TEMP=str(inside), TMP=str(inside)),
+                                cwd=self.root, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("temporary directory", result.stderr)
+        self.assertEqual((self.path.read_bytes(), list(inside.iterdir())), (before, []))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows ends the process without a signal")
+    def test_junit_report_is_removed_after_an_interruption(self):
+        code = ("import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); "
+                "pathlib.Path('.git/where').write_text(sys.argv[1]); pathlib.Path('.git/started').touch(); time.sleep(60)")
+        self.candidate(command=[sys.executable, "-c", code, "{junit}"])
+        process = subprocess.Popen([sys.executable, BASE / "engineering.py", "check", "--label", "fixture"],
+                                   cwd=self.root, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 20
+        while not (self.root / ".git/started").exists() and time.time() < deadline:
+            time.sleep(0.05)
+        where = Path((self.root / ".git/where").read_text())
+        self.assertTrue(where.exists())
+        process.send_signal(signal.SIGTERM)
+        self.assertNotEqual(process.wait(20), 0)
+        self.assertFalse(where.parent.exists())
+        self.cli("gate", "--label", "fixture", "--reason", "x", *self.PASS, ok=False)  # interrupted: use rework
+        self.cli("accept", ok=False)
+
+    def test_tasks_without_commands_keep_their_rules(self):
+        for stage in ("active", "review"):
+            with self.subTest(stage=stage):
+                self.stage(stage, by="alpha10", gates=["unit"])
+                result = self.run_new("gate", "--label", "unit", *self.PASS)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("own rules", result.stderr)
+                if stage == "active":
+                    self.commit("updated")
+                    self.cli("submit")
+                self.cli("check", "--label", "unit", ok=False)
+                literal = [sys.executable, "-c", "import sys; raise SystemExit(sys.argv[1] != '{junit}')", "{junit}"]
+                self.cli("check", "--label", "unit", *literal)
+                self.assertEqual(self.state()["task"]["checks"], [dict(suite="unit", exit=0, argv=literal)])
+                self.assertEqual(json.loads(self.path.read_text())["format"], 2)
+                self.assertEqual(json.loads(self.old_cli("alpha10", "status").stdout)["gates"], {"unit": "Passed"})
+                self.cli("accept")
+                self.assertNotIn("commands", self.state()["task"])
+
+    def test_storage_of_an_unfinished_and_a_finished_task(self):
+        self.assertEqual(engineering.LOCKED, "locked: finish with /ua 6.0.0-alpha.7 or newer, or abandon")
+        self.stage("review")
+        self.assertEqual(json.loads(self.path.read_text())["format"], 3)
+        self.cli("abandon", "x")
+        saved = json.loads(next((self.root / ".git/uaef").glob("abandoned-T1-*.json")).read_text())
+        self.assertEqual((saved["format"], saved["task"]["abandoned"]), (3, "x"))
+        self.commit("again")
+        self.stage("done")
+        data = json.loads(self.path.read_text())
+        self.assertEqual((data["format"], data["stage"], data["task"]["stage"]), (2, "done", "done"))
+        self.assertEqual(self.state()["policy"], "commands")
+
+    def test_alpha10_fixture_is_the_released_file(self):
+        raw = self.OLD["alpha10"].read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "5014541b1a4b058a5ed102b63ba1e1d8459b4e08762a7fdd92c40421f247f0bf")
 
 
 class PersonalSkill(unittest.TestCase):
@@ -1051,6 +1331,34 @@ class AgentEffort(unittest.TestCase):
         for name, effort in expected.items():
             lines = (BASE / "templates/agents" / name).read_text().split("\n")
             self.assertEqual(lines[4:6], ["model: sonnet", f"effort: {effort}"], name)
+
+
+class EvidenceRules(unittest.TestCase):
+    SKILLS = ("skills/ua/SKILL.md", "templates/engineering/SKILL.md")
+    PROFILES = tuple(f"templates/agents/uaef-{role}.md" for role in ("tester", "reviewer", "security"))
+
+    def assert_rules(self, names, rules):
+        for name in names:
+            text = " ".join((BASE / name).read_text().split())
+            for rule in rules:
+                with self.subTest(name=name, rule=rule):
+                    self.assertIn(rule, text)
+
+    def test_gate_commands(self):
+        self.assert_rules(self.SKILLS, [
+            "the command of every gate with gate --label LABEL PROGRAM ARG..., from the project's real commands "
+            "the owner confirmed.",
+            "may wait until submit when its scope depends on the change.",
+            "Changing one that is set needs --reason TEXT and the owner's approval first.",
+            "Put no secrets in commands.", "check --label LABEL for each gate."])
+
+    def test_new_commands_are_not_ua_commands(self):
+        text = (BASE / self.SKILLS[0]).read_text()
+        hint = next(line for line in text.split("\n") if line.startswith("argument-hint:"))
+        flat = " ".join(text.split())
+        listed = flat[flat.index("only when they are the whole request:"):flat.index("help.")]
+        for word in ("gate", "review-format"):
+            self.assertNotIn(word, re.findall(r"[a-z-]+", hint + listed))
 
 
 class Licence(unittest.TestCase):

@@ -15,6 +15,10 @@ Run start ID SIZE RISK "criteria" --gate LABEL after scope approval, declaring e
 gate (one --gate per label, proposed from the project's real checks and confirmed by the
 owner). A status policy of legacy means no declared gates: tell the owner and offer
 adopt --gate LABEL, never adopt without them. Follow the printed roles.
+Set the command of every gate with gate --label LABEL PROGRAM ARG..., from the project's real
+commands the owner confirmed. An argument {junit} becomes a fresh report path. A command may
+wait until submit when its scope depends on the change. Changing one that is set needs
+--reason TEXT and the owner's approval first. Put no secrets in commands.
 Delegate implementation to uaef-developer, also for small changes. For size S with low
 risk override its model with a small, inexpensive one such as haiku, but not when an interface
 change needs visual judgement (a pure text or typo fix does not). Give each agent the
@@ -31,7 +35,8 @@ branch and dirty of the main checkout are unchanged. Read the resulting diff you
 then integrate the candidate commit into the task branch after authorization.
 Implement directly only when isolated agents are unavailable.
 Use abandon REASON only when the owner drops the task or its scope or risk was wrong.
-Run submit after integration, then check --label SUITE PROGRAM ARG... for each gate.
+Run submit after integration, then check --label LABEL for each gate. Only a task with policy
+gates or legacy, started by an older version, takes check --label NAME PROGRAM ARG...
 Inspect actual output. Record independent passing reviews with review ROLE SHA "evidence".
 For an interface task, look at the rendered result yourself at phone and desktop width
 (simulator or device for native) before accept. Use a local or test build with test data and

@@ -117,9 +117,9 @@ print what changes before the "Preview only" line. For each agent profile and th
 they list frontmatter changes except `description`: added and removed tools for the `tools`
 key, and removed and added lines for any other key (model, isolation, hooks, permissionMode,
 mcpServers, allowed-tools, including multi-line values), then the other changed files.
-A rollback to a version with a lower checkpoint format also prints that tasks with declared
-gates saved by this version stay locked in the older version until you update again or abandon
-them, and that nothing is lost.
+A rollback to a version with a lower checkpoint format also prints that unfinished tasks saved
+by this version stay locked in the older version until you update again, that finished tasks do
+not block it, and that nothing is lost.
 When tools are added or other frontmatter changes, a `PERMISSIONS CHANGE` line asks you to
 review before confirming. A profile without a `tools` key inherits every tool, so removing
 the key widens access. The confirmed run prints the same disclosure again, and now also
@@ -161,11 +161,12 @@ git add guide.txt
 git commit -qm "Add guide"
 
 python3 "$CLI" start DOC-1 S low "Correct the heading to Quickstart" --gate heading
+python3 "$CLI" gate --label heading python3 -c \
+  'from pathlib import Path; import sys; sys.exit(Path("guide.txt").read_text().strip() != "Quickstart")'
 echo 'Quickstart' > guide.txt
 git commit -qam "Fix guide heading"
 python3 "$CLI" submit
-python3 "$CLI" check --label heading python3 -c \
-  'from pathlib import Path; import sys; sys.exit(Path("guide.txt").read_text().strip() != "Quickstart")'
+python3 "$CLI" check --label heading
 python3 "$CLI" status
 python3 "$CLI" accept
 ```
@@ -253,18 +254,20 @@ Claude Code starts agent worktrees from the remote default branch unless `worktr
 | M | Reviewer | Tester | Tester + Security |
 | L | Tester | Tester | Tester + Security |
 
-Every route requires a clean checkout, a new candidate commit and a passing check for every gate declared at start with `--gate LABEL` (repeatable, blank and duplicate labels are rejected). Accept also needs every recorded check to pass. A check whose program cannot start stays recorded as `NotRun` and blocks accept. Re-running `check` with the same label replaces only such unstarted entries, so a mistyped command needs no rework. A failed or interrupted check still needs `rework`. There is no command to remove or waive a gate: `abandon` and start again. `status` shows each gate as `Passed`, `Failed` or `NotRun`. Checkpoints from earlier versions have no gates and keep the old rule (at least one check, all passing). `status` and `resume` print `policy`: `gates` (declared gates), `legacy` (none declared, only recorded checks count, and `accept` warns on stderr) or null (no task). `adopt --gate LABEL [--gate ...]` gives an active or review task of the current branch declared gates. It keeps checks, reviews, sha and attempts, shows missing gates as `NotRun` and is refused when gates already exist. The owner chooses the labels. Treat authorization, payments, sensitive data and destructive migrations as high risk.
+Every route requires a clean checkout, a new candidate commit and a passing check for every gate declared at start with `--gate LABEL` (repeatable, blank and duplicate labels are rejected). Accept also needs every recorded check to pass. A check whose program cannot start stays recorded as `NotRun` and blocks accept. Re-running `check` with the same label replaces only such unstarted entries. A failed or interrupted check needs `rework`. There is no command to remove or waive a gate: `abandon` and start again. `status` shows each gate as `Passed`, `Failed` or `NotRun`. `status` and `resume` print `policy`: `commands` (gates with locked commands), `gates` (declared gates only, saved by alpha.5 to alpha.10), `legacy` (none declared, at least one check and all passing, and `accept` warns on stderr) or null (no task). Tasks started by an older version finish under their own rules. `adopt --gate LABEL [--gate ...]` gives an active or review task of the current branch declared gates. It keeps checks, reviews, sha and attempts, shows missing gates as `NotRun` and is refused when gates already exist. The owner chooses the labels. Treat authorization, payments, sensitive data and destructive migrations as high risk.
+
+Each gate has one locked command, set with `gate --label LABEL PROGRAM ARG...` before `submit`. It is stored as an argument list and never goes through a shell. `check --label LABEL` runs exactly that command and refuses another one. Changing it needs `gate --label LABEL --reason TEXT PROGRAM ARG...`. The old command, the new one and the reason stay in the record, `accept` prints them, and in review the gate is `NotRun` again. A gate that failed or was interrupted cannot be changed before `rework`.
 
 ### Record evidence
 
-Plain checks use the process exit code. For test counts, provide a fresh JUnit XML path outside the checkout or in an ignored directory. This example assumes the target project already uses pytest.
+Plain checks use the process exit code. For test counts, write `{junit}` where the command takes a JUnit XML path. Each run gets a fresh path outside the checkout, and the report is removed after it was read. This example assumes the target project already uses pytest.
 
 ```bash
-report="$(mktemp -d)/results.xml"
-python3 "$CLI" check --label unit --junit "$report" python3 -m pytest --junitxml="$report"
+python3 "$CLI" gate --label unit python3 -m pytest "--junitxml={junit}"
+python3 "$CLI" check --label unit   # after submit
 ```
 
-The parser supports unnamespaced JUnit XML. Empty suites, skipped-only runs, errors and failures block acceptance. Inspect the selected tests yourself.
+`check --junit PATH` uses and keeps a new report at that path instead. Extra checks with an undeclared label take their command directly (`check --label NAME PROGRAM ARG...`) and must pass too. The parser supports unnamespaced JUnit XML. Empty suites, skipped-only runs, errors and failures block acceptance. Inspect the selected tests yourself.
 
 Record a review only after receiving independent evidence for that exact candidate. Use the appropriate role and a non-sensitive summary.
 
@@ -294,11 +297,13 @@ profiles have no browser tools.
 | --- | --- |
 | Session interrupted | Run `resume` and compare the checkpoint with the branch, HEAD and working tree. |
 | A check failed or was interrupted | Run `rework`, fix the issue, commit, then `submit` and repeat the checks and reviews. |
-| A check could not start (typo) | Run `check` again with the same label and the correct command. No rework needed. |
+| A check could not start (typo) | Correct the command with `gate --label LABEL --reason TEXT PROGRAM ARG...` and run `check` again. No rework needed. |
+| A locked command is wrong | The same `gate` command with a reason. After a failed or interrupted check run `rework` first. |
 | A branch or stale agent worktree exists | Use the `agent_branch` name from `status`. Inspect `agent_branches` and `git worktree list`. Never delete or reset them without the owner. |
 | Candidate changed | Use `rework` and resubmit the integrated commit. Earlier evidence stays listed under `attempts` and no longer counts. |
 | Wrong scope or risk, or task dropped | Run `abandon "reason"`, then `start` again. The old record moves to `abandoned-TICKET-TIME.json`. |
-| An older version says "Missing task or wrong branch" | A task with declared gates saved by alpha.7 is locked against older versions on purpose. Update `/ua` again, or `abandon` it (alpha.3 has no abandon command, so update instead; evidence moves to `abandoned-TICKET-TIME.json`). |
+| An older version says "Missing task or wrong branch" | An unfinished task saved by a newer version is locked against alpha.3 to alpha.6 on purpose. Update `/ua` again, or `abandon` it (alpha.3 has no abandon command, so update instead; evidence moves to `abandoned-TICKET-TIME.json`). |
+| Any command says "Checkpoint format 3 is not supported" | alpha.7 to alpha.10 refuse an unfinished task saved by alpha.11 or newer and leave it untouched. Update `/ua` again to finish or abandon it. A finished task does not block them. |
 | Any command says the checkpoint is damaged | The file is truncated, empty, has a wrong-shaped field (any field the commands read, such as an unknown stage or a bad gate list) or is not a valid checkpoint. It was left untouched. Inspect it, or move it aside yourself. |
 | `Abandon was interrupted. Run abandon again.` | A crash hit during `abandon`. Run `abandon "reason"` again. The first reason is kept. |
 | `status` shows `policy: legacy` | The task predates gates. Only recorded checks count. Ask the owner for labels and run `adopt --gate LABEL`, or finish it as is. |
@@ -311,8 +316,9 @@ Run commands with `python3 "$CLI"` from the project root. The latest checkpoint 
 
 - **One active task per worktree.** Use one integration checkout. The CLI does not schedule agents, merge or deploy.
 - **Trusted operator.** The CLI cannot authenticate reviewers, choose all required checks or verify the truth of a review summary. Keep secrets out of criteria, commands and evidence.
-- **Gates are declared by the operator.** The CLI enforces that declared gates passed on the current commit. It cannot know that the declared gates are sufficient.
-- **The lock only covers tasks saved by alpha.7.** The lock stops alpha.3 to alpha.6 from acting on a gated task, and they leave it untouched. Tasks saved by alpha.5 or alpha.6 and not yet touched by alpha.7 are still flat and are not protected against alpha.3 or alpha.4.
+- **Gates are declared by the operator.** The CLI enforces that declared gates passed on the current commit with their locked commands. It cannot know that they are sufficient. A locked command does not stop anyone from weakening the script it calls or from choosing a weak command at the start.
+- **Commands are stored in the checkpoint.** Never put a secret in one. Read it from the environment inside the script.
+- **Unfinished tasks need this version.** alpha.7 to alpha.10 refuse them, and alpha.3 to alpha.6 cannot act on them (alpha.4 to alpha.6 can still abandon them). Tasks saved by alpha.5 or alpha.6 and not yet touched by alpha.7 are still flat and are not protected against alpha.3 or alpha.4.
 - **Confirmation binds to bytes, not to a publisher.** Authenticity needs attestations (Roadmap). An update from alpha.6 itself still confirms by version only, because the old updater runs. Token freshness comes from the install ID. Only an older updater, which does not replace it, still relies on the modification time of `current.json` alone. After the update from alpha.7 the ID exists only from the first change made by alpha.8, and until then the modification time guards.
 - **Read-only roles are not enforced.** Reviewer and security have Bash. Their read-only role is an instruction plus missing edit tools.
 - **The interface guide is guidance, not enforcement.** The CLI does not check that it was applied or that anyone saw the result. The agent profiles have no browser tools, so the rendered check is the main session's job.

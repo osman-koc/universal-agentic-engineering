@@ -72,6 +72,10 @@ Do not install project templates, change global settings or grant permissions.
   --gate LABEL for every required check. Propose the gates from the project's real checks
   (unit tests, integration tests, build, lint, a security scan) and let the owner confirm
   them. Declare all gates now. There is no command to remove or waive one.
+  Then set the command of every gate with gate --label LABEL PROGRAM ARG..., from the project's
+  real commands the owner confirmed. An argument {junit} becomes a fresh report path. A command
+  may wait until submit when its scope depends on the change. Changing one that is set needs
+  --reason TEXT and the owner's approval first. Put no secrets in commands.
   If a task exists, reconcile it before starting another. Use abandon REASON only when
   the owner drops the task or its scope or risk was wrong.
   Interface tasks: a task that changes what people see or touch (layout, style, components,
@@ -99,7 +103,8 @@ Do not install project templates, change global settings or grant permissions.
   Read the resulting diff yourself, then integrate the candidate commit into the task
   branch after authorization.
   Implement directly only when isolated agents are unavailable.
-  Submit the integrated commit, then run check --label NAME PROGRAM ARG... for each required gate.
+  Submit the integrated commit, then run check --label LABEL for each gate. Only a task with
+  policy gates or legacy, started by an older version, takes check --label NAME PROGRAM ARG...
   Run long checks in the background. status stays readable meanwhile.
   Inspect actual results and counts. Request independent reviews from the required
   uaef-tester, uaef-reviewer or uaef-security roles on the submitted SHA.

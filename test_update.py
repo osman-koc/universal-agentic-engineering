@@ -544,22 +544,24 @@ class Updates(unittest.TestCase):
     def test_rollback_warns_when_target_has_no_format(self):
         # The realistic case: the shipped bundle rolls back to alpha.6, which has no FORMAT constant.
         engine = u.SKILL + "engineering.py"
-        self.assertEqual(u.format_of(self.old), 2)
+        self.assertEqual(u.format_of(self.old), 3)
         previous = copy.deepcopy(self.old)
         previous["version"] = "6.0.0-alpha.6"
         previous["files"][u.SKILL + "VERSION"] = "6.0.0-alpha.6\n"
-        previous["files"][engine] = previous["files"][engine].replace("FORMAT = 2\n", "")
+        previous["files"][engine] = previous["files"][engine].replace("FORMAT = 3\n", "")
         self.assertEqual(u.format_of(previous), 0)
         u.save(self.state / "previous.json", previous)
         preview = self.call("rollback")
-        self.assertIn("stay locked in the older version", preview)
+        self.assertIn("Unfinished tasks saved by this version stay locked in the older version until you update "
+                      "again. Finished tasks do not block it. Nothing is lost.", preview)
+        self.assertNotIn("abandon", preview)
         self.call("rollback", self.token("rollback"))
         u.verify(self.root, previous)
 
     def test_rollback_warns_when_checkpoint_format_drops(self):
         engine = u.SKILL + "engineering.py"
         self.assertIn("FORMAT = ", self.new["files"][engine])  # shipped bundle carries it
-        self.new["files"][engine] = self.new["files"][engine].replace("FORMAT = 2", "FORMAT = 3")
+        self.new["files"][engine] = self.new["files"][engine].replace("FORMAT = 3", "FORMAT = 4")
         self.publish()
         self.call("update", self.token("update"))
         lower = "stay locked in the older version"
