@@ -1,8 +1,8 @@
-![UAEF · Universal Agentic Engineering Foundation](docs/assets/banner.svg)
+![UAE · Universal Agentic Engineering](docs/assets/banner.svg)
 
-# Universal Agentic Engineering Foundation
+# Universal Agentic Engineering
 
-UAEF helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
+Universal Agentic Engineering (UAE for short) helps a developer and their coding agents agree on **which commit is ready to ship**. A local Python CLI records acceptance criteria, runs checks and ties reviews to a Git commit. If the branch moves, acceptance stops.
 
 **v6.0.0-alpha.10** · Python 3.10+ · Git · Standard library only
 
@@ -139,7 +139,7 @@ escaped. The shipped files are plain.
 
 ![Start with scope and risk, submit a commit, run checks, collect required reviews and accept the same SHA. Rework clears previous evidence.](docs/assets/workflow.svg)
 
-A one-line change to a button label can go straight through checks. A one-line change to a permission check needs independent testing and security review. You choose the scope and risk at the start. UAEF calculates the required roles.
+A one-line change to a button label can go straight through checks. A one-line change to a permission check needs independent testing and security review. You choose the scope and risk at the start. UAE calculates the required roles.
 
 ## Try it locally
 
@@ -154,7 +154,7 @@ CLI="$PWD/engineering.py"
 demo="$(mktemp -d)"
 cd "$demo"
 git init -q
-git config user.name "UAEF Demo"
+git config user.name "UAE Demo"
 git config user.email "demo@example.invalid"
 echo 'Quikstart' > guide.txt
 git add guide.txt
@@ -206,7 +206,7 @@ Open a fresh Claude Code session in the target project. Give it the trusted CLI 
 
 ### Agent roles
 
-The main session plans, integrates and accepts. Each agent works in its own Git worktree.
+The main session plans, integrates and accepts. Each agent works in its own Git worktree. The technical names of agents, branches and the state directory keep the older prefix `uaef`, so that existing installs can update.
 
 | Profile | Model | Effort | Access |
 | --- | --- | --- | --- |
@@ -242,7 +242,7 @@ this tool reads from the operating system) and verified OS enforcement (a sandbo
 shown to hold). This tool only observes. Native Claude Code sandboxing (`sandbox.enabled`,
 `sandbox.failIfUnavailable`, `sandbox.allowUnsandboxedCommands` set to false; macOS, Linux and
 WSL2, not native Windows) applies to the whole session and is the owner's setting, not
-something UAEF checks or changes.
+something UAE checks or changes.
 
 Claude Code starts agent worktrees from the remote default branch unless `worktree.baseRef` is `head`. The profiles therefore switch to the supplied commit first. Ignored files such as dependencies and local settings are missing in a new worktree.
 

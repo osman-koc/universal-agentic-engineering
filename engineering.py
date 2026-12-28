@@ -448,7 +448,7 @@ def check_gates(gates):
 
 # The interface guide ships here because installed updaters accept a fixed file list only.
 DESIGN = """\
-UAEF interface guide
+UAE interface guide
 
 Use it when a change affects what people see or touch: layout, style, components, motion,
 interface text, web or mobile screens. Skip sections that do not apply to the change.
@@ -598,7 +598,7 @@ d) Values, when the project has no motion tokens:
   task, accessibility, wrong facts, missing states and design system drift are defects. Taste
   alone is a suggestion.
 
-Credits: written for UAEF from ideas in emilkowalski/skills 82d613b (MIT, Emil Kowalski),
+Credits: written for UAE from ideas in emilkowalski/skills 82d613b (MIT, Emil Kowalski),
 pbakaus/impeccable baf94cc (Apache-2.0, Paul Bakaus) and Leonxlnx/taste-skill bada7b7 (MIT,
 Leonxlnx). No code, hooks or scripts from them are included.
 """
