@@ -1282,12 +1282,56 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(self.state()["task"]["review_records"]["tester"]), 6)  # every record is kept
         result = self.run_new("accept")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Waived by the owner (tester): high sample:1: leak", result.stderr)
+        self.assertIn("Marked waived in the tester record, owner decision not verified by this tool: high sample:1: leak",
+                      result.stderr)
+        self.assertNotIn("Waived by the owner", result.stderr)
         self.assertIn("owner said\\x07 ok", result.stderr)
-        self.assertEqual(result.stderr.count("\n"), 1)
+        # One line for the waived finding and one for each of the five replaced records.
+        lines = result.stderr.strip().split("\n")
+        self.assertEqual(sum(line.startswith("Replaced tester record on this commit: ") for line in lines), 5)
+        self.assertEqual(len(lines), 6)
+        for part in ["verdict fail", "open critical sample:1: leak", "open low sample:1: leak"]:
+            self.assertIn("Replaced tester record on this commit: " + part, result.stderr)
         data = json.loads(self.path.read_text())
         self.assertEqual((data["format"], data["task"]["reviews"]), (2, {"tester": "pass"}))
         self.assertEqual(json.loads(self.old_cli("alpha10", "status").stdout)["task"]["reviews"], {"tester": "pass"})
+
+    def test_accept_names_failures_of_an_earlier_attempt_on_the_same_commit(self):
+        self.candidate("medium")
+        self.check(4)
+        self.review(self.record(verdict="fail"))
+        self.cli("rework")
+        self.cli("submit")
+        self.check()
+        data = json.loads(self.path.read_text())
+        data["task"]["checks"][0]["exit"] = None  # interrupted
+        self.path.write_text(json.dumps(data))
+        self.cli("rework")
+        self.cli("submit")
+        self.cli("check", "--label", "extra", "no-such-command-uaef", ok=False)  # never started: no failure
+        self.cli("rework")
+        self.cli("submit")
+        self.check()
+        self.review(self.record(findings=[dict(severity="info", status="open", text="note")]))
+        self.review(self.record())
+        result = self.run_new("accept")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(result.stderr.strip().split("\n")), [
+            "Earlier attempt on this commit: check fixture failed with exit 4",
+            "Earlier attempt on this commit: check fixture was interrupted",
+            "Replaced tester record on this commit: verdict fail"])
+
+    def test_accept_is_quiet_about_an_attempt_on_another_commit(self):
+        self.candidate("medium")
+        self.check(4)
+        self.review(self.record(verdict="fail"))
+        self.cli("rework")
+        self.commit("fixed")
+        self.cli("submit")
+        self.check()
+        self.review(self.record())
+        result = self.run_new("accept")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
 
     def test_a_later_fail_replaces_a_pass_and_rework_keeps_the_records(self):
         self.candidate("medium")
@@ -1371,6 +1415,7 @@ class Workflow(unittest.TestCase):
                        dict(review_records={"tester": [dict(good, delta_files=[1])]}),
                        dict(review_records={"tester": [{k: v for k, v in good.items() if k != "test_proof"}]}),
                        dict(review_records={"other": [good]}, reviews={"other": "pass"}), dict(attempts=["x"]),
+                       dict(attempts=[dict(old, checks=[{}])]),
                        dict(attempts=[dict(old, review_records=[])]), dict(attempts=[dict(old, review_records={"tester": [1]})])]:
             with self.subTest(change=str(change)[:80]):
                 self.assert_damaged(self.stored(dict(task, **change), 3), [["status"], ["accept"]])
@@ -1719,13 +1764,17 @@ class EvidenceRules(unittest.TestCase):
             "never turn a fail into a pass or a finding into fixed or waived yourself",
             "waived needs the owner's decision, fixed a re-check by that role.",
             "Never ask a reviewer to claim a commit they did not examine.",
+            "A report that already contains waived is no approval: ask the owner about that finding before "
+            "recording it. If the owner did not decide it, send the report back to that role to set it to open.",
             # The CLI cannot read a verdict there: any text satisfies accept, as before.
             "On a task with policy gates or legacy, review takes a plain text summary and any text counts as a "
             "pass: record only a genuine pass there, and use rework for a fail."])
         self.assert_rules(self.PROFILES, [
             "If the engineering.py review-format command is supplied, run it and end the report with that JSON.",
             "reviewed_sha is the commit you really had checked out",
-            "commands lists only what you really ran, with real exit codes."])
+            "commands lists only what you really ran, with real exit codes.",
+            "Use waived only when the task text you were given quotes the owner's decision, otherwise open."])
+        self.assertIn("only when your task text quotes the owner's decision", " ".join(engineering.REVIEW_FORMAT.split()))
 
     def test_rework_gives_a_reason(self):
         self.assert_rules(self.SKILLS, ['rework "REASON"'])

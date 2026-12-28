@@ -275,7 +275,7 @@ A review is a JSON record written by the role that did it: verdict, the commit i
 python3 "$CLI" review tester "$(git rev-parse HEAD)" /path/outside/the/checkout/review.json
 ```
 
-Incomplete records, files that are in neither the candidate nor the task base, and impossible line numbers are refused. Every record is kept and the last one of a role counts. `accept` stops on a missing review, a `fail` verdict or an open finding above `info`. When the reviewed commit is not the candidate, the CLI lists the files that differ and the record must say what of that was examined. `accept` prints such reviews and waived findings. Tasks started by an older version still take a plain text summary.
+Incomplete records, files that are in neither the candidate nor the task base, and impossible line numbers are refused. Every record is kept and the last one of a role counts. `accept` stops on a missing review, a `fail` verdict or an open finding above `info`. When the reviewed commit is not the candidate, the CLI lists the files that differ and the record must say what of that was examined. `accept` prints such reviews, findings marked waived (the CLI cannot verify that the owner decided so), and failed checks and reviews on the same commit that were replaced or belong to an earlier attempt. Tasks started by an older version still take a plain text summary.
 
 ## Interface work
 

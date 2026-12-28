@@ -40,8 +40,10 @@ gates or legacy, started by an older version, takes check --label NAME PROGRAM A
 Inspect actual output. Give the full review-format command line (same CLI) to the tester,
 reviewer and security. Record their JSON unchanged with review ROLE SHA FILE (saved outside the
 checkout, or - for standard input), also a fail: never turn a fail into a pass or a finding into
-fixed or waived yourself. waived needs the owner's decision, fixed a re-check by that role. Never
-ask a reviewer to claim a commit they did not examine. On a task with policy gates or legacy,
+fixed or waived yourself. waived needs the owner's decision, fixed a re-check by that role. A
+report that already contains waived is no approval: ask the owner about that finding before
+recording it. If the owner did not decide it, send the report back to that role to set it to
+open. Never ask a reviewer to claim a commit they did not examine. On a task with policy gates or legacy,
 review takes a plain text summary and any text counts as a pass: record only a genuine pass
 there, and use rework for a fail.
 For an interface task, look at the rendered result yourself at phone and desktop width

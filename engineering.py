@@ -316,6 +316,13 @@ def finding_text(item):
     return f"{item['severity']} {place + ': ' if place else ''}{item['text']}"
 
 
+def record_problems(record):
+    """What in one review record blocks acceptance."""
+    return ["verdict fail"] * (record["verdict"] != "pass") + [
+        "open " + finding_text(item) for item in record["findings"]
+        if item["status"] == "open" and item["severity"] != "info"]
+
+
 def review_blockers(task):
     """Why the last record of each required role does not allow acceptance."""
     found = []
@@ -324,10 +331,24 @@ def review_blockers(task):
         if not records:
             found.append(f"{role}: missing")
             continue
-        found += [f"{role}: verdict fail"] * (records[-1]["verdict"] != "pass")
-        found += [f"{role}: open {finding_text(item)}" for item in records[-1]["findings"]
-                  if item["status"] == "open" and item["severity"] != "info"]
+        found += [f"{role}: {problem}" for problem in record_problems(records[-1])]
     return found
+
+
+def warn_history(task):
+    """Failures on this very commit that no longer count, so acceptance never hides them."""
+    records = [(role, row) for role, rows in task["review_records"].items() for row in rows[:-1]]
+    for attempt in task.get("attempts", []):
+        if attempt.get("sha") != task["sha"]:
+            continue
+        records += [(role, row) for role, rows in attempt.get("review_records", {}).items() for row in rows]
+        for c in attempt.get("checks", []):
+            if c["exit"] != 0 and c.get("started", True):
+                warn(f"Earlier attempt on this commit: check {c['suite']} "
+                     + ("was interrupted" if c["exit"] is None else f"failed with exit {c['exit']}"))
+    for role, row in records:
+        if record_problems(row):
+            warn(f"Replaced {role} record on this commit: " + "; ".join(record_problems(row)))
 
 
 def strings(value):
@@ -368,7 +389,8 @@ def sound_commands(task):
     if not (("review_records" in task or task["stage"] == "active") and sound_records(records)
             # The short form older versions read must say the same.
             and task.get("reviews", {}) == {role: rows[-1]["verdict"] for role, rows in records.items()}
-            and all(isinstance(a, dict) and sound_records(a.get("review_records", {})) for a in task.get("attempts", []))):
+            and all(isinstance(a, dict) and sound_records(a.get("review_records", {}))
+                    and sound_checks(a.get("checks", [])) for a in task.get("attempts", []))):
         return False
     return ((task["stage"] == "active" or len(commands) == len(task["gates"]))
             # A declared gate only ever counts with its locked command.
@@ -623,10 +645,10 @@ commands      what you really ran: command, exit (the real exit code, a number),
 findings      may be empty ([]). Each entry has
   severity    critical, high, medium, low or info
   status      open, fixed (you checked it again), tracked (not for critical and high) or
-              waived (only by the owner's decision)
+              waived (only when your task text quotes the owner's decision, otherwise open)
   text        the defect, its effect and the fix
   file, line  optional. Leave both out for a finding about the whole repository
-  note        required for tracked (where) and waived (who decided and why)
+  note        required for tracked (where) and waived (the owner's words)
 test_proof    tester only, and required there. method is base, mutation or none. detail says how the
               new or changed tests failed without the change, or why that does not apply
 
@@ -859,11 +881,14 @@ def main():
                     for a in task.get("amendments", []):
                         warn(f"Changed command of gate {a['label']} ({a['stage']}): {a['reason']}. "
                              + " -> ".join(json.dumps(a[key], ensure_ascii=False) for key in ("old", "new")))
+                    if "commands" in task:
+                        warn_history(task)
                     for role, records in task.get("review_records", {}).items():
                         last = records[-1]
                         for item in last["findings"]:
                             if item["status"] == "waived":
-                                warn(f"Waived by the owner ({role}): {finding_text(item)}. {item['note']}")
+                                warn(f"Marked waived in the {role} record, owner decision not verified by this tool: "
+                                     f"{finding_text(item)}. {item['note']}")
                         if "delta_files" in last:
                             warn(f"Delta review ({role}): examined {last['reviewed_sha']}. Changed after that: "
                                  f"{', '.join(last['delta_files']) or 'nothing'}. {last.get('delta', '')}")

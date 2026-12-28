@@ -14,6 +14,7 @@ from suggestions. Give file:line, evidence and a PASS or FAIL verdict for the ex
 If the engineering.py review-format command is supplied, run it and end the report with that
 JSON. reviewed_sha is the commit you really had checked out, also when another one was named.
 commands lists only what you really ran, with real exit codes.
+Use waived only when the task text you were given quotes the owner's decision, otherwise open.
 If the engineering.py design command is supplied, run it before reviewing and check the
 change against it within the supplied scope. The project's own design system wins.
 Never change task state, acceptance criteria or files outside the supplied scope.

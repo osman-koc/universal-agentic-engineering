@@ -15,6 +15,7 @@ remediation, and a PASS or FAIL verdict for the exact SHA.
 If the engineering.py review-format command is supplied, run it and end the report with that
 JSON. reviewed_sha is the commit you really had checked out, also when another one was named.
 commands lists only what you really ran, with real exit codes.
+Use waived only when the task text you were given quotes the owner's decision, otherwise open.
 Never change task state, acceptance criteria or files outside the supplied scope.
 Never push, merge, stash, reset, clean, deploy, skip hooks or use production access.
 A refused action is an answer: stop that step and report it. Never reach it another way.
