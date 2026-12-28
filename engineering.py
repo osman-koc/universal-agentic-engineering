@@ -22,6 +22,7 @@ REPORT = "{junit}"  # in a stored argument: the path of a fresh JUnit report
 REVIEW_LIMIT = 1_000_000
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 STATUSES = ("open", "fixed", "tracked", "waived")
+BLANK = "\u115f\u1160\u2800\u3164\uffa0"  # printable for Python, but shown as empty space
 
 
 def git(*args):
@@ -35,12 +36,28 @@ def require(ok, message):
 
 def filled(text):
     """True when the text shows at least one visible character."""
-    return any(char.isprintable() and not char.isspace() for char in text)
+    return any(char.isprintable() and not char.isspace() and char not in BLANK for char in text)
 
 
 def esc(text):
     """Untrusted text on one line, with control, format and bidi characters escaped."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+
+
+def brief(text, start=200, end=100):
+    """Untrusted text inside an error message, with a mark where the middle was cut."""
+    cut = len(text) - start - end
+    return text if cut <= 0 else f"{text[:start]} [{cut} characters cut] {text[-end:]}"
+
+
+def failure(message):
+    """Every error message leaves here: one escaped line of bounded length."""
+    return brief(esc(brief(str(message), 3000, 500)), 3000, 500)
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(failure(message))
 
 
 def warn(text):
@@ -199,12 +216,15 @@ def check_review(role, data):
     def fields(item, where, needed, optional=()):
         require(isinstance(item, dict), f"{where} must be an object")
         missing = [key for key in needed if key not in item]
-        unknown = [esc(key) for key in item if key not in (*needed, *optional)]
+        unknown = [brief(key) for key in item if key not in (*needed, *optional)]
         require(not missing, f"{where} lacks " + ", ".join(missing))
         require(not unknown, f"{where} has unknown fields: " + ", ".join(unknown))
 
     def text(item, key, where=""):
-        require(isinstance(item[key], str) and filled(item[key]), f"{where}{key} must be text that is not blank")
+        sound(item[key], where + key)
+
+    def sound(value, name):
+        require(isinstance(value, str) and filled(value), f"{name} must be text that is not blank")
 
     def rows(key, empty=False):
         require(isinstance(data[key], list) and (empty or data[key]), f"{key} must be a list" + " with entries" * (not empty))
@@ -221,8 +241,8 @@ def check_review(role, data):
     if "delta" in data:
         text(data, "delta")
     for key in ("checked", "files"):
-        for number, _ in rows(key):
-            text(data[key], number - 1, f"{key} entry ")
+        for number, value in rows(key):
+            sound(value, f"{key} entry {number}")
     for number, item in rows("commands", empty=role != "tester"):
         where = f"commands entry {number}"
         fields(item, where, ["command", "exit", "result"])
@@ -266,7 +286,7 @@ def parse_review(source):
     def unique(pairs):
         found = {}
         for key, value in pairs:
-            require(key not in found, f"Duplicate field {esc(key)}")
+            require(key not in found, f"Duplicate field {brief(key)}")
             found[key] = value
         return found
     if source == "-":
@@ -301,13 +321,13 @@ def read_review(role, source, task):
         data["delta_files"] = names.decode("utf8", "surrogateescape").split("\0")[:-1]
     now, before = tree_files(sha), tree_files(task["base"])
     for path in data["files"] + [item["file"] for item in data["findings"] if "file" in item]:
-        require(path in now or path in before, f"Not a file of the candidate or the task base: {esc(path)}")
+        require(path in now or path in before, f"Not a file of the candidate or the task base: {brief(path)}")
     for item in data["findings"]:
         if "line" in item:
             path = item["file"]
             content = subprocess.check_output(["git", "cat-file", "blob", now.get(path) or before[path]])
             lines = content.count(b"\n") + (content[-1:] not in (b"", b"\n"))
-            require(item["line"] <= lines, f"{esc(path)} has {lines} lines, not {item['line']}")
+            require(item["line"] <= lines, f"{brief(path)} has {lines} lines, not {item['line']}")
     return data
 
 
@@ -319,7 +339,7 @@ def finding_text(item):
 def record_problems(record):
     """What in one review record blocks acceptance."""
     return ["verdict fail"] * (record["verdict"] != "pass") + [
-        "open " + finding_text(item) for item in record["findings"]
+        "open " + brief(finding_text(item)) for item in record["findings"]
         if item["status"] == "open" and item["severity"] != "info"]
 
 
@@ -429,6 +449,15 @@ def well_formed(task):
     return ok and "amendments" not in task and "review_records" not in task
 
 
+def deep(data, limit=50):
+    """True when the JSON value is nested deeper than any checkpoint. Saving it could fail."""
+    level = [data]
+    for _ in range(limit):
+        level = [item for value in level if isinstance(value, (dict, list))
+                 for item in (value.values() if isinstance(value, dict) else value)]
+    return bool(level)
+
+
 def load(state):
     """The task of a flat (older) or wrapped checkpoint. A damaged or newer file is never guessed."""
     if not state.exists():
@@ -436,9 +465,9 @@ def load(state):
     damaged = f"The checkpoint {state} is damaged. The owner must inspect it or move it aside. Nothing was changed."
     try:
         data = json.loads(state.read_text(encoding="utf8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ValueError(damaged) from None
-    require(isinstance(data, dict), damaged)
+    require(isinstance(data, dict) and not deep(data), damaged)
     if "format" not in data:
         require(well_formed(data) and "commands" not in data, damaged)
         return data
@@ -674,7 +703,7 @@ Example of a tester record. Reviewer and security leave out test_proof:
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = Parser()
     actions = parser.add_subparsers(dest="action", required=True)
     for command in ["setup", "isolation", "design", "review-format", "status", "resume", "submit", "accept"]:
         actions.add_parser(command)
@@ -843,7 +872,10 @@ def main():
                                 and branch == current_branch()
                                 and not is_dirty(), "Checkout changed")
                         if junit and result.returncode == 0:
-                            report = ET.parse(junit).getroot()
+                            try:
+                                report = ET.parse(junit).getroot()
+                            except LookupError:
+                                raise ValueError("The JUnit report has an unknown encoding") from None
                             cases = list(report.iter("testcase"))
                             ran = sum(case.find("skipped") is None for case in cases)
                             require(ran > 0, "No executed tests")
@@ -874,7 +906,7 @@ def main():
                             + ". Rerun an unstarted check or use rework.")
                     if "commands" in task:
                         blockers = review_blockers(task)
-                        require(not blockers, esc("Reviews not passed: " + "; ".join(blockers)))
+                        require(not blockers, "Reviews not passed: " + "; ".join(blockers))
                     else:
                         required = set(task["roles"]) - {"developer", "direct"}
                         require(required <= task["reviews"].keys(), "Missing review")
@@ -912,4 +944,4 @@ if __name__ == "__main__":
     try:
         main()
     except (ET.ParseError, ValueError, OSError, subprocess.CalledProcessError) as exc:
-        sys.exit(str(exc))
+        sys.exit(failure(exc))

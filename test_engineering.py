@@ -726,6 +726,51 @@ class Workflow(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), raw)
         self.assertFalse((self.root / ".git/uaef/writer.lock").exists())
 
+    def test_error_messages_escape_untrusted_text_once(self):
+        label = "a\x1b[2J\u202e\nGates passed \\x"
+        shown = "a\\x1b[2J\\u202e\\nGates passed \\x"
+        self.cli("start", "T1", "S", "low", "x", "--gate", label, "--gate", "b")
+        self.commit("updated")
+        results = [self.run_new("submit"), self.run_new("gate", "--label", "other", "x")]
+        for name in (label, "b"):
+            self.cli("gate", "--label", name, *self.PASS)
+        self.cli("submit")
+        results.append(self.run_new("accept"))
+        self.path.write_text(json.dumps(dict(json.loads(self.path.read_text()), format=9)))
+        for result in results:
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(shown, result.stderr)
+            self.assertEqual(result.stderr.count("\n"), 1)
+            self.assertTrue(result.stderr.strip().isprintable(), result.stderr)
+        for args in (["status", "x\x1b[2J"], ["x\x1b[2J"], ["start", "T", "\x1b[2J", "low", "x"], ["submit", "y" * 9000]):
+            result = self.run_new(*args)  # argparse: usage and message
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn("\x1b", result.stderr)
+            self.assertLess(len(result.stderr), 5000)
+
+    def test_error_messages_are_bounded_and_mark_the_cut(self):
+        self.candidate("medium")
+        self.check()
+        huge = "k" * 400_000
+        for data in [self.record(**{huge: 1}), self.record(files=[huge]), self.record(**{f"{n}{'k' * 300}": 1 for n in range(900)}),
+                     json.dumps(self.record()).replace('"exit"', f'"{huge}": 1, "{huge}": 1, "exit"').encode()]:
+            result = self.review(data, ok=False)
+            self.assertLess(len(result), 5000)
+            self.assertIn("characters cut]", result)
+            self.assertIn("Run review-format", result)  # the end of the message survives
+        self.review(self.record(findings=[dict(severity="high", status="open", text=huge)]))
+        result = self.run_new("accept")
+        self.assertIn("tester: open high kkk", result.stderr)
+        self.assertLess(len(result.stderr), 5000)
+
+    def test_deeply_nested_checkpoint_is_damaged(self):
+        self.stage("review")
+        data = json.loads(self.path.read_text())
+        for depth in (60, 600, 900, 100_000):
+            with self.subTest(depth=depth):
+                raw = json.dumps(data)[:-1] + ', "more": ' + "[" * depth + "]" * depth + "}"
+                self.assert_damaged(raw.encode())
+
     def test_damaged_checkpoints_are_refused_untouched(self):
         for text in ["", "{", "[]", "null", "7", '"x"', b"\xff\xfe".decode("latin1"),
                      json.dumps({"ticket": "T1"}), json.dumps({"stage": "active", "ticket": 5})]:
@@ -1027,7 +1072,8 @@ class Workflow(unittest.TestCase):
         self.candidate(command=command)
         seen = set()
         for content, code, executed in [
-                (good, 0, 1), (good, 3, None), ("", 0, None), ("<broken", 0, None), ("<testsuite/>", 0, None),
+                (good, 0, 1), (good, 3, None), ("", 0, None), ("<broken", 0, None),
+                ('<?xml version="1.0" encoding="nope"?><testsuite><testcase/></testsuite>', 0, None), ("<testsuite/>", 0, None),
                 ("<testsuite><testcase><failure/></testcase></testsuite>", 0, None)]:
             with self.subTest(content=content, code=code):
                 (self.root / ".git/content").write_text(content)
@@ -1044,7 +1090,7 @@ class Workflow(unittest.TestCase):
                 self.cli("accept", ok=False) if executed is None else None
                 self.cli("rework")
                 self.cli("submit")
-        self.assertEqual(len(seen), 6)
+        self.assertEqual(len(seen), 7)
         (self.root / ".git/content").write_text(good)
         (self.root / ".git/code").write_text("0")
         self.cli("check", "--label", "extra", *command)  # the same for an undeclared check
@@ -1158,7 +1204,7 @@ class Workflow(unittest.TestCase):
         head = self.git("rev-parse", "HEAD")
         finding = dict(severity="low", status="open", text="x")
         command = dict(command="x", exit=0, result="ok")
-        blank = ["", " \n", "\u200b\u202e", 1, None, ["x"]]
+        blank = ["", " \n", "\u200b\u202e", "\u3164\u2800\u115f\u1160\uffa0 ", 1, None, ["x"]]
         proofs = [None, "x", {}, dict(method="base"), dict(method="other", detail="x"), dict(method="base", detail=" "),
                   dict(method=["base"], detail="x"), dict(method="base", detail="x", more=1)]
         table = {
@@ -1190,6 +1236,9 @@ class Workflow(unittest.TestCase):
                     engineering.check_review("tester", {k: v for k, v in good.items() if k != key})
             with self.subTest(command=key):  # one case of each field through the command
                 self.assertIn("review-format", self.review(dict(good, **{key: values[-1]}), ok=False))
+        for key in ("checked", "files"):
+            with self.subTest(entry=key), self.assertRaisesRegex(ValueError, f"^{key} entry 2 must be"):
+                engineering.check_review("tester", dict(good, **{key: ["sample", " "]}))
         for change in [dict(reviewed_sha="0" * 40), dict(reviewed_sha="f" * 40), dict(files=["absent"]),
                        dict(findings=[dict(finding, file="absent")]), dict(findings=[dict(finding, file="sample", line=2)])]:
             with self.subTest(change=change):
@@ -1487,7 +1536,7 @@ class Workflow(unittest.TestCase):
             with self.subTest(by=by):
                 self.stage("review", by=by)
                 before = self.path.read_bytes()
-                for blank in ("", " ", "\u200b"):
+                for blank in ("", " ", "\u200b", "\u3164\u2800"):
                     self.cli("rework", blank, ok=False)
                 self.assertEqual(self.path.read_bytes(), before)
                 self.cli("rework", "tester found a missing case")
